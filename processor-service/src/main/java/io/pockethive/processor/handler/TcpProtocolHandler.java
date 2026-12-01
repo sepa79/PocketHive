@@ -171,37 +171,38 @@ public class TcpProtocolHandler implements ProtocolHandler {
         }
       }
 
-      if (response == null) {
+      boolean timedOut = response == null && TransportTimeout.matches(lastException);
+      if (response == null && !timedOut) {
         throw lastException;
       }
 
+      int status = timedOut ? TransportTimeout.NO_STATUS : response.status();
+      String responseBody = timedOut ? null : new String(response.body(), StandardCharsets.UTF_8);
       long now = clock.millis();
       long totalDuration = Math.max(0L, now - start);
       long callDuration = Math.max(0L, totalDuration - pacingMillis);
       long connectionLatency = Math.max(0L, pacingMillis);
-      CallMetrics metrics = CallMetrics.success(callDuration, connectionLatency, response.status());
+      CallMetrics metrics = timedOut
+          ? CallMetrics.failure(callDuration, connectionLatency, status)
+          : CallMetrics.success(callDuration, connectionLatency, status);
       metricsRecorder.record(metrics);
 
       TcpResultEnvelope resultEnvelope = TcpResultEnvelope.of(
           mapper.convertValue(requestMeta, TcpRequestInfo.class),
           new TcpOutcome(
-              TcpResultEnvelope.OUTCOME_TCP_RESPONSE,
-              response.status(),
-              new String(response.body(), StandardCharsets.UTF_8),
-              null
+              timedOut ? TcpResultEnvelope.OUTCOME_TRANSPORT_ERROR : TcpResultEnvelope.OUTCOME_TCP_RESPONSE,
+              status,
+              responseBody,
+              timedOut ? TransportTimeout.ERROR_CODE : null
           ),
           new TcpMetrics(metrics.durationMs(), metrics.connectionLatencyMs())
       );
       ObjectNode result = mapper.valueToTree(resultEnvelope);
 
-      String responseBody = new String(response.body(), StandardCharsets.UTF_8);
-      Map<String, Object> extractionHeaders = ResultRulesExtractor.extract(
-          requestEnvelope.resultRules(),
-          requestBody,
-          request.headers(),
-          responseBody,
-          Map.of()
-      );
+      Map<String, Object> extractionHeaders = timedOut
+          ? ResultRulesExtractor.extractOnTimeout(requestEnvelope.resultRules(), requestBody, request.headers())
+          : ResultRulesExtractor.extract(requestEnvelope.resultRules(), requestBody, request.headers(),
+              responseBody, Map.of());
 
       WorkItem responseItem = ResponseBuilder.build(result, context.info(), metrics, extractionHeaders);
       WorkItem updated = message.addStep(context.info(), responseItem.asString(), responseItem.stepHeaders());

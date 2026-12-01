@@ -79,6 +79,7 @@ class ScenarioBundleSutService {
                 throw new IllegalArgumentException("Invalid sut.yaml path");
             }
             Files.writeString(file, raw);
+            scenarios.reload();
         }
     }
 

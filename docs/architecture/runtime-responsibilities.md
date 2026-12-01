@@ -2035,6 +2035,15 @@ Request/result DTOs come from work-api; protocol handlers own actual HTTP/socket
 **Forbidden:** provision Work/CP topology or let one protocol handler reinterpret another protocol's result.
 
 **Required effect:** A selected protocol produces its shared result envelope from observed transport effects; dispatch does not provision broker topology.
+For a prepared HTTP, TCP or ISO8583 request, a connect, TLS handshake or read
+timeout in the SUT call produces a result step on the original WorkItem. The
+result uses `transport_error` with error code `timeout`, status `-1` and
+processor success `false`. It carries request dimensions, when configured, and
+omits the response payload, response-derived fields and business outcome
+headers. TCP and ISO8583 use the final attempt's outcome after the configured
+retries. A received HTTP 408 or 504
+remains an HTTP response. Request preparation failures and other exceptions
+follow the worker runtime exception policy in [Architecture](../ARCHITECTURE.md#24-workitem-envelope-data-plane-ssot).
 
 **Verification entrypoints:** `ProcessorTest`, `ProcessorTopologyProvisioningTest`.
 
@@ -4359,6 +4368,10 @@ The existing package-private workspace, organization, content and SUT helpers re
 their distinct filesystem/editing mechanics. ScenarioBundleZipExporter encodes ZIPs;
 ScenarioBundleValidator owns validation. ScenarioService remains catalogue/identity
 owner. REST consumers use the bundle API rather than assembling these helpers.
+
+Successful template, schema and SUT writes refresh the catalogue through
+ScenarioService under the same lock as the file mutation. The existing bundle
+validator determines whether the updated scenario is runnable.
 
 This is a behavior-preserving consolidation authorized by the user. The API has more
 than twenty operations because it covers existing bundle authoring endpoints, not

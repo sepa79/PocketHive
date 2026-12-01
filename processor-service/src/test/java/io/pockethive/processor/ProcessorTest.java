@@ -9,10 +9,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.netty.handler.ssl.SslHandshakeTimeoutException;
 import io.pockethive.controlplane.spring.WorkerControlPlaneProperties;
 import io.pockethive.observability.ObservabilityContext;
 import io.pockethive.observability.ObservabilityContextUtil;
 import io.pockethive.processor.transport.TcpBehavior;
+import io.pockethive.processor.transport.TcpException;
 import io.pockethive.processor.transport.TcpRequest;
 import io.pockethive.processor.transport.TcpResponse;
 import io.pockethive.processor.transport.TcpTransport;
@@ -42,6 +44,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -59,6 +62,7 @@ import java.util.Set;
 import java.util.stream.StreamSupport;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -71,12 +75,15 @@ import org.apache.hc.core5.http.message.BasicClassicHttpResponse;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -156,6 +163,156 @@ class ProcessorTest {
                 .containsEntry("transactions", 1L)
                 .containsEntry("successRatio", 1.0)
                 .containsEntry("avgLatencyMs", 0.0);
+    }
+
+    @Test
+    void workerForwardsHttpTimeoutWithOriginalHistory() throws Exception {
+        ProcessorHttpClient httpClient = mock(ProcessorHttpClient.class);
+        when(httpClient.execute(any(), any(), any()))
+            .thenThrow(new SocketTimeoutException("socket details"));
+        ProcessorWorkerImpl worker = timeoutTestWorker(httpClient);
+        WorkerInfo ingress = new WorkerInfo("ingress", "swarm", "ingress-instance", null, null);
+        var request = HttpRequestEnvelope.of(new HttpRequest("GET", "/api", Map.of("X-Code", "00"), null),
+            timeoutResultRules());
+        WorkItem inbound = WorkItem.text(ingress, "original record")
+            .headers(Map.of("record-source", "fixture"))
+            .build()
+            .addStep(ingress, MAPPER.writeValueAsString(request), Map.of());
+
+        WorkItem result = worker.onMessage(inbound, new TestWorkerContext(processorRuntimeConfig("http://sut")));
+
+        assertTimeoutResult(result, "http.result");
+        assertThat(result.messageId()).isEqualTo(inbound.messageId());
+        assertThat(result.headers()).isEqualTo(inbound.headers());
+        assertThat(result.steps()).hasSize(3);
+        assertThat(result.steps().iterator().next().payload()).isEqualTo("original record");
+        assertThat(result.asString()).doesNotContain("socket details");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {408, 504})
+    void workerForwardsReceivedHttpTimeoutStatusAsResponse(int status) throws Exception {
+        ProcessorHttpClient httpClient = mock(ProcessorHttpClient.class);
+        when(httpClient.execute(any(), any(), any())).thenAnswer(invocation -> {
+            HttpClientResponseHandler<?> handler = invocation.getArgument(1);
+            return handler.handleResponse(new BasicClassicHttpResponse(status));
+        });
+        ProcessorWorkerImpl worker = timeoutTestWorker(httpClient);
+
+        WorkItem result = worker.onMessage(inboundItem(Map.of()),
+            new TestWorkerContext(processorRuntimeConfig("http://sut")));
+
+        JsonNode outcome = result.asJsonNode().path("outcome");
+        assertThat(outcome.path("type").asText()).isEqualTo("http_response");
+        assertThat(outcome.path("status").asInt()).isEqualTo(status);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TCP", "ISO8583"})
+    void workerForwardsTransportTimeoutAfterLastRetry(String protocol) throws Exception {
+        ProcessorWorkerImpl worker = timeoutTestWorker(mock(ProcessorHttpClient.class));
+        TcpTransport transport = mock(TcpTransport.class);
+        when(transport.execute(any(), any())).thenThrow(new TcpException("wrapped read timeout", new TimeoutException()));
+        injectGlobalTransport(worker, protocol, transport);
+        boolean iso8583 = "ISO8583".equals(protocol);
+        var headers = Map.of("X-Code", "00");
+        var rules = timeoutResultRules();
+        Object request = iso8583
+            ? Iso8583RequestEnvelope.of(
+                new Iso8583Request("MC_2BYTE_LEN_BIN_BITMAP", "RAW_HEX", "0200A1B2C3D4", headers, null), rules)
+            : TcpRequestEnvelope.of(
+                new io.pockethive.work.api.TcpRequest("request_response", "ping", headers, null, 1024), rules);
+        WorkerInfo ingress = new WorkerInfo("ingress", "swarm", "ingress-instance", null, null);
+        WorkItem inbound = WorkItem.json(ingress, request).build();
+        TcpTransportConfig transportConfig = TcpTransportConfig.defaults();
+        TestWorkerContext context = new TestWorkerContext(processorRuntimeConfig("tcp://sut:9100", transportConfig));
+
+        WorkItem result = worker.onMessage(inbound, context);
+
+        assertTimeoutResult(result, iso8583 ? "iso8583.result" : "tcp.result");
+        verify(transport, times(transportConfig.maxRetries() + 1)).execute(any(), any());
+    }
+
+    @Test
+    void workerForwardsNettyTlsHandshakeTimeout() throws Exception {
+        ProcessorWorkerImpl worker = timeoutTestWorker(mock(ProcessorHttpClient.class));
+        TcpTransport transport = mock(TcpTransport.class);
+        when(transport.execute(any(), any())).thenThrow(new TcpException("Netty operation failed",
+            new java.util.concurrent.ExecutionException(new SslHandshakeTimeoutException("TLS handshake timed out"))));
+        injectGlobalTcpTransport(worker, transport);
+        TcpTransportConfig config = new TcpTransportConfig(
+            "netty", 1000, 15000, 1024, false, 1, true, true, TcpTransportConfig.ConnectionReuse.NONE, 0);
+        TestWorkerContext context = new TestWorkerContext(processorRuntimeConfig("tcps://sut:9100", config));
+
+        assertTransportTimeout(worker.onMessage(inboundTcpItem("request_response", "ping"), context), "tcp.result");
+        verify(transport).execute(any(), any());
+    }
+
+    @Test
+    void workerForwardsTcpResponseWhenRetrySucceedsAfterTimeout() throws Exception {
+        ProcessorWorkerImpl worker = timeoutTestWorker(mock(ProcessorHttpClient.class));
+        TcpTransport transport = mock(TcpTransport.class);
+        when(transport.execute(any(), any()))
+            .thenThrow(new TcpException("wrapped read timeout", new SocketTimeoutException()))
+            .thenReturn(new TcpResponse(200, new byte[0], 0L));
+        injectGlobalTcpTransport(worker, transport);
+        TestWorkerContext context = new TestWorkerContext(
+            processorRuntimeConfig("tcp://sut:9100", TcpTransportConfig.defaults()));
+
+        WorkItem result = worker.onMessage(inboundTcpItem("request_response", "ping"), context);
+
+        assertThat(result.asJsonNode().path("outcome").path("type").asText()).isEqualTo("tcp_response");
+        verify(transport, times(2)).execute(any(), any());
+    }
+
+    @Test
+    void workerPropagatesLastTcpFailureWhenOnlyEarlierAttemptTimedOut() throws Exception {
+        ProcessorWorkerImpl worker = timeoutTestWorker(mock(ProcessorHttpClient.class));
+        TcpTransport transport = mock(TcpTransport.class);
+        TcpException lastFailure = new TcpException("connection closed");
+        when(transport.execute(any(), any()))
+            .thenThrow(new TcpException("wrapped read timeout", new SocketTimeoutException()))
+            .thenThrow(lastFailure);
+        injectGlobalTcpTransport(worker, transport);
+        TcpTransportConfig transportConfig = TcpTransportConfig.defaults();
+        TestWorkerContext context = new TestWorkerContext(processorRuntimeConfig("tcp://sut:9100", transportConfig));
+
+        assertThatThrownBy(() -> worker.onMessage(inboundTcpItem("request_response", "ping"), context))
+            .isInstanceOf(IllegalStateException.class)
+            .hasCause(lastFailure);
+        verify(transport, times(transportConfig.maxRetries() + 1)).execute(any(), any());
+    }
+
+    private static ProcessorWorkerImpl timeoutTestWorker(ProcessorHttpClient httpClient) {
+        return new ProcessorWorkerImpl(MAPPER, httpClient, Clock.systemUTC(),
+            new io.pockethive.templating.PebbleTemplateRenderer(io.pockethive.templating.api.DisabledSequenceAccess.INSTANCE),
+            new RedisSequenceProperties());
+    }
+
+    private static void assertTimeoutResult(WorkItem result, String kind) {
+        assertTransportTimeout(result, kind);
+        assertThat(result.stepHeaders())
+            .containsEntry("x-ph-dim-request-code", "00")
+            .doesNotContainKeys("x-ph-business-code", "x-ph-business-success", "x-ph-dim-response-code");
+    }
+
+    private static void assertTransportTimeout(WorkItem result, String kind) {
+        JsonNode payload = result.asJsonNode();
+        assertThat(payload.path("kind").asText()).isEqualTo(kind);
+        JsonNode outcome = payload.path("outcome");
+        assertThat(outcome.path("type").asText()).isEqualTo("transport_error");
+        assertThat(outcome.path("error").asText()).isEqualTo("timeout");
+        assertThat(outcome.path("status").asInt()).isEqualTo(-1);
+        assertThat(result.stepHeaders())
+            .containsEntry("x-ph-processor-success", "false")
+            .containsEntry("x-ph-processor-status", "-1");
+    }
+
+    private static ResultRules timeoutResultRules() {
+        return new ResultRules(new ResultRules.ValueExtractor(ResultRules.Source.REQUEST_HEADER, "(00)", "X-Code"),
+            "^00$", List.of(
+                new ResultRules.DimensionExtractor("request-code", ResultRules.Source.REQUEST_HEADER, "(00)", "X-Code"),
+                new ResultRules.DimensionExtractor("response-code", ResultRules.Source.RESPONSE_BODY, "(00)", null)));
     }
 
     @Test

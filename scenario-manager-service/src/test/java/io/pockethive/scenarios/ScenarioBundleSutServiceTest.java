@@ -39,6 +39,24 @@ class ScenarioBundleSutServiceTest extends ScenarioComponentTestFixture {
     }
 
     @Test
+    void repairsCatalogueStatusWhenReplacingAnInvalidBundleSut() throws Exception {
+        writeBundleScenario("scenario-1");
+        Path sut = Files.createDirectories(scenariosDir.resolve("scenario-1/sut/sut-a"));
+        Files.writeString(sut.resolve("sut.yaml"), "id: [");
+        scenarios.reload();
+        assertThat(scenarios.listDefunctSummaries()).extracting(ScenarioSummary::id).contains("scenario-1");
+
+        bundleSuts.writeRaw("scenario-1", "sut-a", """
+            id: sut-a
+            name: SUT A
+            endpoints: {}
+            """);
+
+        assertThat(scenarios.listAvailableSummaries()).extracting(ScenarioSummary::id).contains("scenario-1");
+        assertThat(scenarios.listDefunctSummaries()).extracting(ScenarioSummary::id).doesNotContain("scenario-1");
+    }
+
+    @Test
     void refusesNonCanonicalSutDescriptorName() throws Exception {
         writeBundleScenario("scenario-1");
         Path sut = Files.createDirectories(scenariosDir.resolve("scenario-1/sut/sut-yml"));

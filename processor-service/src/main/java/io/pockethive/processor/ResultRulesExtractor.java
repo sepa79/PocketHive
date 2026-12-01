@@ -8,6 +8,11 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/**
+ * Responsibility: extract business outcome and dimension headers under the result rules contract.
+ * Must not: classify transport failures or infer a business outcome from a timeout.
+ * Contract: docs/contracts/result-rules.md.
+ */
 public final class ResultRulesExtractor {
 
   public static final String HEADER_BUSINESS_CODE = OutcomeHeaders.BUSINESS_CODE;
@@ -15,6 +20,14 @@ public final class ResultRulesExtractor {
   public static final String HEADER_DIMENSION_PREFIX = OutcomeHeaders.DIMENSION_PREFIX;
 
   private ResultRulesExtractor() {
+  }
+
+  public static Map<String, Object> extractOnTimeout(
+      ResultRules rules, String requestBody, Map<String, ?> requestHeaders) {
+    if (rules == null) {
+      return Map.of();
+    }
+    return extract(new ResultRules(null, null, rules.dimensions()), requestBody, requestHeaders, null, Map.of());
   }
 
   public static Map<String, Object> extract(

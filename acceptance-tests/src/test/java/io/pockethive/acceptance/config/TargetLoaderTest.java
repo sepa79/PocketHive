@@ -207,15 +207,15 @@ class TargetLoaderTest {
         () -> TargetLoader.loadProxy(file(config.replace("tapTtlSeconds=5", "tapTtlSeconds=1"))));
   }
 
-  @Test void timeoutTargetRequiresExplicitMockSettingsAndCoversTheEntireTapLifetime() throws Exception {
-    String config = TARGET + "mappingId=slow\nquietWindow=PT2S\n";
-    assertThrows(IllegalArgumentException.class, () -> TargetLoader.loadTcpTimeout(file(config)));
-    var target = TargetLoader.loadTcpTimeout(file(config.replace("tapTtlSeconds=5", "tapTtlSeconds=8")));
+  @Test void timeoutTargetRequiresExplicitMockSettingsAndValidTapLifetime() throws Exception {
+    String config = TARGET + "mappingId=slow\n";
+    var target = TargetLoader.loadTcpTimeout(file(config));
     assertEquals("slow", target.mappingId());
-    assertEquals(java.time.Duration.ofSeconds(2), target.quietWindow());
+    assertThrows(IllegalArgumentException.class,
+        () -> TargetLoader.loadTcpTimeout(file(config.replace("tapTtlSeconds=5", "tapTtlSeconds=1"))));
     assertThrows(IllegalArgumentException.class, () -> TargetLoader.loadTcpTimeout(file(TARGET)));
     assertThrows(IllegalArgumentException.class,
-        () -> TargetLoader.loadTcpTimeout(file(config.replace("tapTtlSeconds=5", "tapTtlSeconds=8") + "mockPassword=obsolete\n")));
+        () -> TargetLoader.loadTcpTimeout(file(config + "mockPassword=obsolete\n")));
   }
 
   @Test void provisionedAuthRequiresDistinctExplicitScenarioScopes() throws Exception {

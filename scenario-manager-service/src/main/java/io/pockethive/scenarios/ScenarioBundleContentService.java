@@ -70,19 +70,22 @@ class ScenarioBundleContentService {
     }
 
     public void writeSchemaFile(String scenarioId, String relativePath, String content) throws IOException {
-        if (relativePath == null || relativePath.isBlank()) {
-            throw new IllegalArgumentException("Schema path must not be null or blank");
+        synchronized (scenarios) {
+            if (relativePath == null || relativePath.isBlank()) {
+                throw new IllegalArgumentException("Schema path must not be null or blank");
+            }
+            Path bundle = scenarios.bundleDirFor(scenarioId);
+            Path file = bundle.resolve(relativePath).normalize();
+            if (!file.startsWith(bundle)) {
+                throw new IllegalArgumentException("Invalid schema path");
+            }
+            Path parent = file.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            Files.writeString(file, content);
+            scenarios.reload();
         }
-        Path bundle = scenarios.bundleDirFor(scenarioId);
-        Path file = bundle.resolve(relativePath).normalize();
-        if (!file.startsWith(bundle)) {
-            throw new IllegalArgumentException("Invalid schema path");
-        }
-        Path parent = file.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        Files.writeString(file, content);
     }
 
     public String readFile(String scenarioId, String relativePath) throws IOException {
@@ -107,23 +110,26 @@ class ScenarioBundleContentService {
     }
 
     public void writeTemplate(String scenarioId, String relativePath, String content) throws IOException {
-        if (relativePath == null || relativePath.isBlank()) {
-            throw new IllegalArgumentException("Template path must not be null or blank");
+        synchronized (scenarios) {
+            if (relativePath == null || relativePath.isBlank()) {
+                throw new IllegalArgumentException("Template path must not be null or blank");
+            }
+            Path bundle = scenarios.bundleDirFor(scenarioId);
+            Path file = bundle.resolve(relativePath).normalize();
+            if (!file.startsWith(bundle)) {
+                throw new IllegalArgumentException("Invalid template path");
+            }
+            Path parent = file.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            if (Files.exists(file) && !Files.isRegularFile(file)) {
+                throw new IllegalArgumentException(
+                    "Template '%s' is not a file in bundle for scenario '%s'".formatted(relativePath, scenarioId));
+            }
+            Files.writeString(file, content);
+            scenarios.reload();
         }
-        Path bundle = scenarios.bundleDirFor(scenarioId);
-        Path file = bundle.resolve(relativePath).normalize();
-        if (!file.startsWith(bundle)) {
-            throw new IllegalArgumentException("Invalid template path");
-        }
-        Path parent = file.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        if (Files.exists(file) && !Files.isRegularFile(file)) {
-            throw new IllegalArgumentException(
-                "Template '%s' is not a file in bundle for scenario '%s'".formatted(relativePath, scenarioId));
-        }
-        Files.writeString(file, content);
     }
 
     public void renameTemplate(String scenarioId, String fromPath, String toPath) throws IOException {

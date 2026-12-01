@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Forward WorkItems with a timeout result when a prepared HTTP, TCP, or ISO8583
+  request times out. Leave business outcomes unset when no response arrives.
+- Refresh scenario catalogue status after saving a request template, clearing
+  schema, or SUT so a repaired scenario is available for swarm creation.
 - Run disposable RabbitMQ fixture diagnostics as the broker user to avoid
   creating a root-owned Erlang cookie during startup.
 - Configure both TCP Mock services in the Swarm stack to use PocketHive
