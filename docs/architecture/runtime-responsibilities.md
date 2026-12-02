@@ -2073,6 +2073,12 @@ The uncalled string/global-pool helpers and TcpTransportPool are removed; they a
 not an alternate runtime API. TcpPerThreadTransports owns only lazy per-thread
 construction and release for one configuration generation.
 
+Within the socket adapter, TcpSocketConnector closes sockets whose connect or TLS
+handshake fails before ownership transfers to the caller. TcpConnectionPool owns idle
+sockets. A borrower returns a successful socket only to its original endpoint pool.
+When that pool is removed or full, the pool closes the returning socket. A failed
+borrow or exchange closes its socket and evicts idle sockets from the affected pool.
+
 **Forbidden:** pool state, transport construction/selection/replacement or release
 policy in protocol handlers; protocol parsing, authentication, pacing, retries,
 metrics or result construction in TcpTransportRuntime.
