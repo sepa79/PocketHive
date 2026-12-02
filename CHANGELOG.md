@@ -6,10 +6,18 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Add the PocketHive press pack with brand assets and reusable presentation
+  templates.
 - Add native PPS Track2 CVC3 template support for the explicit no-PIN profile.
 
 ### Fixed
 
+- Close TCP sockets after failed connection setup or TLS negotiation, and close
+  sockets returned to a retired connection pool.
+- Improve control and topology contrast in both UI themes and keep Monaco
+  editors in sync with the selected theme.
+- Calculate the latest transaction throughput in Grafana from the last full,
+  aligned 10-second bucket.
 - Forward WorkItems with a timeout result when a prepared HTTP, TCP, or ISO8583
   request times out. Leave business outcomes unset when no response arrives.
 - Refresh scenario catalogue status after saving a request template, clearing
