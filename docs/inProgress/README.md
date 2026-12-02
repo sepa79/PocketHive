@@ -14,6 +14,14 @@
 - [Artemis and 3DS](work-plane-artemis-3ds.md): Artemis/delayed delivery is implemented;
   the full APATA/App mock, selector/splitter and CloseLook remain deferred.
 
+## Designs pending approval
+
+- [Managed Dataset Shared-Replay MVP](managed-test-data-lifecycle-generic-spec.md)
+  — proposed architecture, delivery gates and acceptance criteria.
+- [Managed Datasets design brief](managed-datasets-team-design-overview.md) and
+  [plain-language guide](managed-datasets-team-overview-plain-language.md).
+- [Original dataset proposal and design response](datasetProposalZbig.md).
+
 ## Delivered baseline and verification
 
 - [Rabbit/WorkPlane isolation](work-plane-module-boundaries.md) and
