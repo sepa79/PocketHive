@@ -67,7 +67,8 @@ by the UI under `/docs/...` as part of the runtime image.
 
 - `docs/inProgress/work-plane-module-boundaries.md` — delivered Work Plane isolation and explicit exclusions.
 
-- `docs/inProgress/README.md` – delivery status and follow-up owners.
+- [Concepts](concepts/README.md) — early design drafts.
+- [Delivery status and proposed designs](inProgress/README.md).
 - `docs/toBeReviewed/README.md` – bounded review queue.
 - `docs/todo/README.md` – future work and follow-ups.
 - `docs/archive/readme.md` – historical and completed plans; do not use archived

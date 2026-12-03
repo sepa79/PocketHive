@@ -122,16 +122,9 @@ public final class TargetLoader {
   public static TcpTimeoutTarget loadTcpTimeout(Path file) throws IOException {
     Path actual = file.toRealPath();
     Set<String> keys = new HashSet<>(LIFECYCLE_KEYS);
-    keys.addAll(Set.of("mappingId", "quietWindow"));
+    keys.add("mappingId");
     Properties values = read(actual, keys);
-    var lifecycle = lifecycle(values, actual);
-    var quiet = duration(values, "quietWindow");
-    var limits = lifecycle.limits();
-    if (Duration.ofSeconds(lifecycle.fixture().tapTtlSeconds()).compareTo(
-        limits.operation().plus(limits.capture()).plus(quiet).plus(limits.request())) <= 0) {
-      throw new IllegalArgumentException("tapTtlSeconds must cover START + error wait + quiet window + final read");
-    }
-    return new TcpTimeoutTarget(lifecycle, values.getProperty("mappingId"), quiet);
+    return new TcpTimeoutTarget(lifecycle(values, actual), values.getProperty("mappingId"));
   }
 
   private static AcceptanceTarget lifecycle(Properties values, Path actual) {

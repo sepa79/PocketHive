@@ -1,82 +1,118 @@
 package io.pockethive.processor.transport;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.security.cert.X509Certificate;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ConcurrentHashMap;
+import javax.net.SocketFactory;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
-import java.security.cert.X509Certificate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+/**
+ * Responsibility: lend sockets and close idle or returning sockets when their endpoint pool is retired.
+ * Must not: select transport reuse policy, retry requests, or interpret responses.
+ * Contract: RESP-PROCESSOR-TCP-RUNTIME — docs/architecture/runtime-responsibilities.md#resp-processor-tcp-runtime.
+ */
 public class TcpConnectionPool {
+  private static final Logger logger = LoggerFactory.getLogger(TcpConnectionPool.class);
   private static final int POOL_SIZE = 4;
-  private final Map<String, ArrayBlockingQueue<Socket>> pools = new ConcurrentHashMap<>();
+  // The same monitor protects the endpoint map and the queues it still owns.
+  private final Map<String, Deque<Socket>> pools = new HashMap<>();
   private final boolean sslVerify;
+  private final SocketFactory socketFactory;
 
   public TcpConnectionPool(boolean sslVerify) {
+    this(sslVerify, SocketFactory.getDefault());
+  }
+
+  TcpConnectionPool(boolean sslVerify, SocketFactory socketFactory) {
     this.sslVerify = sslVerify;
+    this.socketFactory = socketFactory;
   }
 
-  public Socket getOrCreate(String host,
-                            int port,
-                            boolean useSsl,
-                            int timeout,
-                            boolean keepAlive,
-                            boolean tcpNoDelay) throws Exception {
-    String key = (useSsl ? "tcps://" : "tcp://") + host + ":" + port;
-    ArrayBlockingQueue<Socket> pool = pools.computeIfAbsent(key, k -> new ArrayBlockingQueue<>(POOL_SIZE));
+  TcpPooledSocket acquire(String host, int port, boolean useSsl, int timeout,
+                          boolean keepAlive, boolean tcpNoDelay) throws Exception {
+    String endpoint = (useSsl ? "tcps://" : "tcp://") + host + ":" + port;
+    Deque<Socket> owner;
+    Socket socket;
+    synchronized (pools) {
+      owner = pools.computeIfAbsent(endpoint, ignored -> new ArrayDeque<>(POOL_SIZE));
+      socket = owner.poll();
+    }
 
-    Socket socket = pool.poll();
-    if (socket != null && !socket.isClosed() && socket.isConnected()) {
+    try {
+      if (socket == null || socket.isClosed() || !socket.isConnected()) {
+        closeQuietly(socket);
+        socket = null;
+        socket = useSsl ? createSslSocket(host, port, timeout)
+            : TcpSocketConnector.connect(socketFactory.createSocket(), host, port, timeout);
+      }
       configure(socket, timeout, keepAlive, tcpNoDelay);
-      return socket;
-    }
-
-    socket = useSsl ? createSslSocket(host, port, timeout) : createSocket(host, port, timeout);
-    configure(socket, timeout, keepAlive, tcpNoDelay);
-    return socket;
-  }
-
-  public void returnToPool(String host, int port, boolean useSsl, Socket socket) {
-    if (socket == null || socket.isClosed()) return;
-    String key = (useSsl ? "tcps://" : "tcp://") + host + ":" + port;
-    ArrayBlockingQueue<Socket> pool = pools.get(key);
-    if (pool != null && !pool.offer(socket)) {
-      try {
-        socket.close();
-      } catch (IOException ignored) {}
+      return new TcpPooledSocket(endpoint, owner, socket);
+    } catch (Exception failure) {
+      if (socket != null) {
+        TcpSocketConnector.closeAfterFailure(socket, failure);
+      }
+      evict(endpoint, owner);
+      throw failure;
     }
   }
 
-  public void remove(String host, int port, boolean useSsl) {
-    String key = (useSsl ? "tcps://" : "tcp://") + host + ":" + port;
-    ArrayBlockingQueue<Socket> pool = pools.remove(key);
-    if (pool != null) {
-      pool.forEach(socket -> {
-        try {
-          socket.close();
-        } catch (IOException ignored) {}
-      });
+  void release(TcpPooledSocket borrowed) {
+    Socket socket = borrowed.socket();
+    if (socket.isClosed()) {
+      return;
     }
+    synchronized (pools) {
+      Deque<Socket> owner = borrowed.owner();
+      if (pools.get(borrowed.endpoint()) == owner && owner.size() < POOL_SIZE) {
+        owner.add(socket);
+        return;
+      }
+    }
+    closeQuietly(socket);
+  }
+
+  void discard(TcpPooledSocket borrowed, Exception failure) {
+    TcpSocketConnector.closeAfterFailure(borrowed.socket(), failure);
+    evict(borrowed.endpoint(), borrowed.owner());
   }
 
   void closeAll() {
-    pools.values().forEach(pool -> pool.forEach(socket -> {
-      try {
-        socket.close();
-      } catch (IOException ignored) {}
-    }));
-    pools.clear();
+    List<Deque<Socket>> idlePools;
+    synchronized (pools) {
+      idlePools = List.copyOf(pools.values());
+      pools.clear();
+    }
+    idlePools.forEach(idle -> idle.forEach(TcpConnectionPool::closeQuietly));
   }
 
-  private Socket createSocket(String host, int port, int timeout) throws IOException {
-    Socket socket = new Socket();
-    socket.connect(new InetSocketAddress(host, port), timeout);
-    return socket;
+  private void evict(String endpoint, Deque<Socket> owner) {
+    synchronized (pools) {
+      if (pools.get(endpoint) != owner) {
+        return;
+      }
+      pools.remove(endpoint);
+    }
+    owner.forEach(TcpConnectionPool::closeQuietly);
+  }
+
+  private static void closeQuietly(Socket socket) {
+    if (socket == null || socket.isClosed()) {
+      return;
+    }
+    try {
+      socket.close();
+    } catch (IOException failure) {
+      logger.debug("Could not close TCP socket during pool cleanup", failure);
+    }
   }
 
   private Socket createSslSocket(String host, int port, int timeout) throws Exception {
@@ -89,10 +125,7 @@ public class TcpConnectionPool {
         }
     };
     sslContext.init(null, trustManagers, new java.security.SecureRandom());
-    SSLSocket socket = (SSLSocket) sslContext.getSocketFactory().createSocket();
-    socket.connect(new InetSocketAddress(host, port), timeout);
-    socket.startHandshake();
-    return socket;
+    return TcpSocketConnector.connect(sslContext.getSocketFactory().createSocket(), host, port, timeout);
   }
 
   private static void configure(Socket socket, int timeout, boolean keepAlive, boolean tcpNoDelay) throws IOException {

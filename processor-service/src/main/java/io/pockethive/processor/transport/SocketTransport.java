@@ -13,6 +13,11 @@ import javax.net.ssl.KeyManagerFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * Responsibility: execute socket exchanges and release or discard the borrowed socket.
+ * Must not: select a transport generation or decide whether to retry a request.
+ * Contract: RESP-PROCESSOR-TCP-RUNTIME — docs/architecture/runtime-responsibilities.md#resp-processor-tcp-runtime.
+ */
 public class SocketTransport implements TcpTransport {
 
     private static final Logger logger = LoggerFactory.getLogger(SocketTransport.class);
@@ -77,27 +82,19 @@ public class SocketTransport implements TcpTransport {
                                                int connectTimeout,
                                                int readTimeout,
                                                boolean useSsl) throws TcpException {
-        Socket socket = null;
+        TcpPooledSocket borrowed = null;
         try {
-            socket = pool.getOrCreate(
-                request.host(),
-                request.port(),
-                useSsl,
-                connectTimeout,
-                config.keepAlive(),
-                config.tcpNoDelay()
-            );
-            TcpResponse response = executeWithSocket(socket, request, behavior, start, readTimeout, config.keepAlive(), config.tcpNoDelay());
-            pool.returnToPool(request.host(), request.port(), useSsl, socket);
+            borrowed = pool.acquire(request.host(), request.port(), useSsl, connectTimeout,
+                config.keepAlive(), config.tcpNoDelay());
+            TcpResponse response = executeWithSocket(borrowed.socket(), request, behavior, start, readTimeout,
+                config.keepAlive(), config.tcpNoDelay());
+            pool.release(borrowed);
             return response;
-        } catch (Exception ex) {
-            if (socket != null) {
-                try {
-                    socket.close();
-                } catch (Exception ignored) {}
+        } catch (Exception failure) {
+            if (borrowed != null) {
+                pool.discard(borrowed, failure);
             }
-            pool.remove(request.host(), request.port(), useSsl);
-            throw new TcpException("TCP operation failed", ex);
+            throw new TcpException("TCP operation failed", failure);
         }
     }
 
@@ -155,11 +152,8 @@ public class SocketTransport implements TcpTransport {
             sslContext.init(keyManagers, null, null);
         }
 
-        javax.net.ssl.SSLSocketFactory factory = sslContext.getSocketFactory();
-        javax.net.ssl.SSLSocket sslSocket = (javax.net.ssl.SSLSocket) factory.createSocket();
-        sslSocket.connect(new java.net.InetSocketAddress(request.host(), request.port()), connectTimeout);
-        sslSocket.startHandshake();
-        return sslSocket;
+        return TcpSocketConnector.connect(sslContext.getSocketFactory().createSocket(),
+            request.host(), request.port(), connectTimeout);
     }
 
     private static KeyManager[] keyManagers(TcpRequest request) throws Exception {

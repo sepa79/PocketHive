@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Responsibility: compare successful delayed TCP work with the explicit shorter-timeout error case.
- * Must not: mutate the shared mock, connect to TCP directly or invent an error WorkItem.
+ * Responsibility: verify the published results of delayed TCP work at two explicit read timeouts.
+ * Must not: mutate the shared mock, connect to TCP directly or construct a processor output.
  * Contract: docs/architecture/acceptance-tests.md#network-acceptance-extension-nw-2nw-3nw-5.
  */
 class TcpTimeoutAcceptanceIT {
@@ -39,7 +39,7 @@ class TcpTimeoutAcceptanceIT {
     }
   }
 
-  @Test @Tag("tcp-timeout") void delayedResponseProducesRuntimeErrorWithoutPublishingAResult() throws Exception {
+  @Test @Tag("tcp-timeout") void delayedResponsePublishesTransportTimeout() throws Exception {
     var target = TargetLoader.loadTcpTimeout(TargetLoader.selectedFile());
     try (var run = LiveRun.open("tcp-timeout", target.lifecycle()); var swarm = run.newSwarm()) {
       var mapping = requireSlowMapping(run, target);
@@ -50,8 +50,9 @@ class TcpTimeoutAcceptanceIT {
       try (var tap = run.newTap()) {
         tap.open(swarm.id(), run.target.fixture().tap());
         swarm.start();
-        run.evidence.record("processor-error", RuntimeErrorObservations.awaitProcessorError(run, swarm, processor));
-        tap.requireEmptyFor(target.quietWindow());
+        for (var item : tap.awaitSamples(run.target.fixture().samples())) {
+          TcpWorkAssertions.requireTimeout(item, swarm.id(), processor);
+        }
       }
       requireRuntimeConfig(run, swarm, readTimeout);
       swarm.stop();

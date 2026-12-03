@@ -14,6 +14,14 @@
 - [Artemis and 3DS](work-plane-artemis-3ds.md): Artemis/delayed delivery is implemented;
   the full APATA/App mock, selector/splitter and CloseLook remain deferred.
 
+## Designs pending approval
+
+- [Managed Dataset Shared-Replay MVP](managed-test-data-lifecycle-generic-spec.md)
+  — proposed architecture, delivery gates and acceptance criteria.
+- [Managed Datasets design brief](managed-datasets-team-design-overview.md) and
+  [plain-language guide](managed-datasets-team-overview-plain-language.md).
+- [Original dataset proposal and design response](datasetProposalZbig.md).
+
 ## Delivered baseline and verification
 
 - [Rabbit/WorkPlane isolation](work-plane-module-boundaries.md) and
@@ -22,9 +30,6 @@
   and [runtime responsibilities](../architecture/runtime-responsibilities.md).
 - [Acceptance framework](e2e-test-system.md): replacement implemented and legacy
   framework removed. Use [the coverage matrix](../ci/acceptance-coverage.md) for scope.
-- [Swarm deployment](artemis-swarm-dev-deploy.md) and
-  [full Swarm acceptance](artemis-swarm-full-acceptance.md) are dated environment
-  evidence, not proof of the current tree or current deployment state.
 - Current MCP/IDE references: [MCP](../mcp/README.md) and
   [VS Code companion](../../vscode-pockethive/README.md).
 

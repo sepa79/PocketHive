@@ -21,6 +21,7 @@ import io.pockethive.work.api.HttpRequestEnvelope;
 import io.pockethive.work.api.HttpResultEnvelope;
 import io.pockethive.work.api.WorkItem;
 import io.pockethive.work.api.WorkerContext;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -128,27 +129,35 @@ public class HttpProtocolHandler implements ProtocolHandler {
         return new CallOutcome(statusCode, convertHeaders(response), responseBody, metrics);
       };
 
-      CallOutcome outcome = httpClient.execute(apacheRequest, handler, config);
+      CallOutcome outcome;
+      try {
+        outcome = httpClient.execute(apacheRequest, handler, config);
+      } catch (IOException ex) {
+        if (!TransportTimeout.matches(ex)) throw ex;
+        long totalDuration = Math.max(0L, clock.millis() - start);
+        long callDuration = Math.max(0L, totalDuration - pacingMillis);
+        CallMetrics metrics = CallMetrics.failure(callDuration, Math.max(0L, pacingMillis), TransportTimeout.NO_STATUS);
+        metricsRecorder.record(metrics);
+        outcome = new CallOutcome(TransportTimeout.NO_STATUS, Map.of(), null, metrics);
+      }
+      boolean timedOut = outcome.statusCode() == TransportTimeout.NO_STATUS;
       HttpResultEnvelope resultEnvelope = HttpResultEnvelope.of(
           mapper.convertValue(requestMeta, HttpRequestInfo.class),
           new HttpOutcome(
-              HttpResultEnvelope.OUTCOME_HTTP_RESPONSE,
+              timedOut ? HttpResultEnvelope.OUTCOME_TRANSPORT_ERROR : HttpResultEnvelope.OUTCOME_HTTP_RESPONSE,
               outcome.statusCode(),
               outcome.headers(),
               outcome.body(),
-              null
+              timedOut ? TransportTimeout.ERROR_CODE : null
           ),
           new HttpMetrics(outcome.metrics().durationMs(), outcome.metrics().connectionLatencyMs())
       );
       ObjectNode result = mapper.valueToTree(resultEnvelope);
 
-      Map<String, Object> extractionHeaders = ResultRulesExtractor.extract(
-          requestEnvelope.resultRules(),
-          body.orElse(""),
-          requestInfo.headers(),
-          outcome.body(),
-          outcome.headers()
-      );
+      Map<String, Object> extractionHeaders = timedOut
+          ? ResultRulesExtractor.extractOnTimeout(requestEnvelope.resultRules(), body.orElse(""), requestInfo.headers())
+          : ResultRulesExtractor.extract(requestEnvelope.resultRules(), body.orElse(""), requestInfo.headers(),
+              outcome.body(), outcome.headers());
 
       WorkItem responseItem = ResponseBuilder.build(result, context.info(), outcome.metrics(), extractionHeaders);
       WorkItem updated = message.addStep(context.info(), responseItem.asString(), responseItem.stepHeaders());

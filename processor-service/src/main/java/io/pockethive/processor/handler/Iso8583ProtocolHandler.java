@@ -156,15 +156,20 @@ public class Iso8583ProtocolHandler implements ProtocolHandler {
           }
         }
       }
-      if (response == null) {
+      boolean timedOut = response == null && TransportTimeout.matches(lastException);
+      if (response == null && !timedOut) {
         throw lastException;
       }
 
+      int status = timedOut ? TransportTimeout.NO_STATUS : 200;
+      String responseHex = timedOut ? null : HexFormat.of().withUpperCase().formatHex(response.body());
       long end = clock.millis();
       long totalDuration = Math.max(0L, end - start);
       long callDuration = Math.max(0L, totalDuration - pacingMillis);
       long connectionLatency = Math.max(0L, pacingMillis);
-      CallMetrics metrics = CallMetrics.success(callDuration, connectionLatency, 200);
+      CallMetrics metrics = timedOut
+          ? CallMetrics.failure(callDuration, connectionLatency, status)
+          : CallMetrics.success(callDuration, connectionLatency, status);
       metricsRecorder.record(metrics);
 
       Iso8583ResultEnvelope resultEnvelope = Iso8583ResultEnvelope.of(
@@ -178,23 +183,19 @@ public class Iso8583ProtocolHandler implements ProtocolHandler {
               payloadBytes.length
           ),
           new Iso8583Outcome(
-              Iso8583ResultEnvelope.OUTCOME_ISO8583_RESPONSE,
-              200,
-              HexFormat.of().withUpperCase().formatHex(response.body()),
-              null
+              timedOut ? Iso8583ResultEnvelope.OUTCOME_TRANSPORT_ERROR : Iso8583ResultEnvelope.OUTCOME_ISO8583_RESPONSE,
+              status,
+              responseHex,
+              timedOut ? TransportTimeout.ERROR_CODE : null
           ),
           new Iso8583Metrics(metrics.durationMs(), metrics.connectionLatencyMs())
       );
 
       ObjectNode result = mapper.valueToTree(resultEnvelope);
-      String responseHex = resultEnvelope.outcome().responseHex();
-      Map<String, Object> extractionHeaders = ResultRulesExtractor.extract(
-          requestEnvelope.resultRules(),
-          request.payload(),
-          request.headers(),
-          responseHex,
-          Map.of()
-      );
+      Map<String, Object> extractionHeaders = timedOut
+          ? ResultRulesExtractor.extractOnTimeout(requestEnvelope.resultRules(), request.payload(), request.headers())
+          : ResultRulesExtractor.extract(requestEnvelope.resultRules(), request.payload(), request.headers(),
+              resultEnvelope.outcome().responseHex(), Map.of());
 
       WorkItem responseItem = ResponseBuilder.build(result, context.info(), metrics, extractionHeaders);
       WorkItem updated = message.addStep(context.info(), responseItem.asString(), responseItem.stepHeaders());

@@ -66,6 +66,8 @@ When extraction succeeds, the processor adds these step headers:
 - `x-ph-business-success`: `"true"` or `"false"` (string), only when `businessCode` and `successRegex` are both present
 - `x-ph-dim-<name>`: extracted dimension values (string)
 
+For a transport timeout, the Processor extracts request dimensions only.
+
 Dimension header name is normalized:
 
 - lowercased

@@ -15,6 +15,11 @@ Use this folder for:
 - workflow experiments,
 - design notes that are still pre-plan.
 
+## Draft concepts
+
+- [Production Load Pack MCP spec](production-load-pack-mcp-spec.md) — proposed
+  orchestration of repeatable groups of background scenarios.
+
 Move documents out of `docs/concepts` once they become:
 
 - an implementation plan,

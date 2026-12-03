@@ -2,8 +2,8 @@
 
 User-approved direction: a new `acceptance-tests` Maven module, Java 21 and JUnit 5.
 It is the sole acceptance framework after user-approved legacy removal on 2026-09-26.
-These are the current implementation responsibility records. Dated execution evidence
-and environment limitations remain in docs/ci/acceptance-coverage.md and its linked reports.
+These are the current implementation responsibility records. The
+[coverage checklist](../ci/acceptance-coverage.md) maps the observable requirements.
 
 ## Boundaries and composition
 
@@ -364,8 +364,8 @@ canonical binding404 verifies its removal at the supported API boundary.
 
 WorkFixture replaces the HTTP-only name for the same immutable scenario/SUT/tap/expected
 response projection, now consumed by HTTP and TCP suites. TargetLoader remains the only
-parser; ProxyTarget selects profile/endpoint, TcpTimeoutTarget adds an explicit mock
-mapping id and quiet window. No legacy alias is retained.
+parser; ProxyTarget selects profile/endpoint, and TcpTimeoutTarget adds an explicit
+mock mapping ID.
 ProxyAssertions owns read-only source/binding comparisons extracted from NW-1 and shared
 by HTTP/HTTPS/TCPS. It does not resolve endpoints. HTTPS and TCPS verify the TLS scheme,
 authored/runtime TLS configuration and actual protocol-specific result DTOs.
@@ -376,14 +376,10 @@ PocketHiveHttp still owns all network IO, complete-body deadlines and same-origi
 or shared request journal is mutated. The slow-response fixture has a paired successful
 request with a longer read timeout and a timeout case with a shorter read timeout.
 
-SwarmJournalApi reads the selected swarm/run via the existing journal REST timeline;
-RuntimeErrorObservations waits for the owned processor's canonical alert projection.
-No second CP receiver, event merge/state machine or duplicated wire DTO. Error evidence
-must match scope, run and runtime.exception; the published alert currently reports the
-wrapper exception, so the test does not claim it exposes the nested SocketTimeoutException.
+The timeout case captures the owned processor's published TCP result and verifies
+its transport error, timeout code, missing response and processor failure header.
 The selected mock's explicit delay, successful control case and shorter runtime timeout
-provide the scenario context. TapResource.requireEmptyFor owns the bounded negative
-capture check; TargetLoader validates TTL against START + error wait + quiet window + final bounded read.
+provide the scenario context.
 Tap closes before config observation/STOP, and all swarms use canonical verified REMOVE.
 
 ## Provisioned authorization acceptance (AU-9/AU-10/AU-11)
