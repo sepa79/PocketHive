@@ -32,6 +32,11 @@ bounded, redacted runtime log tail and appends a separate Journal entry:
 - `runtime-log-snapshot-unavailable` when the alert scope is missing,
   ambiguous, or the runtime log read fails.
 
+Grafana lifecycle annotations include Swarm Controller lifecycle results and
+recorded lifecycle outcomes. Results report the Controller's execution evidence.
+Outcomes report the Orchestrator's decision. The Run Overview retains the
+journal kind alongside the event so those records remain distinguishable.
+
 Alert `logRef` stays `null` until PocketHive has a product-owned log reference
 contract. Journal snapshots are diagnostic context, not a central log store.
 
@@ -82,6 +87,28 @@ Operators can correlate these numbers with raw worker `data.io.work.queues` and
 Controller `data.context.bindings` (REST `observation.bindings`) to understand
 which bindings map to a growing backlog. Queue statistics are full-only, not
 delta fields. Empty or unavailable stats simply omit `data.io.work.queueStats`.
+
+The Swarm Controller publishes run-scoped broker observations to
+`ph_metrics_samples` as `ph_swarm_queue_observation`. A confirmed queue
+observation carries `labels['status']='observed'` and a ready-message depth.
+A broker-confirmed missing queue carries status `missing`. A failed broker probe carries status `unavailable`. The dashboard
+withholds depth for missing, stale, and conflicting observations. The optional
+`ph_swarm_queue_observation_oldest_age_seconds` uses the same observation
+timestamp. Full status and dashboard publication share the controller's
+timestamped broker observation. The legacy gauges report zero depth and
+consumers for a confirmed absent queue and retain their previous readings on
+a failed probe. Grafana uses the explicit status of each observation.
+
+The Controller also samples the lifecycle-owned set of expected postprocessors
+as `ph_swarm_postprocessor_roster` for each run. Each complete snapshot has a
+header and one `member` sample per expected worker at the same timestamp and
+with the same expected count. Its `epoch` label identifies the Controller
+process. Partial snapshots cannot establish coverage.
+Only a stable, running roster can establish coverage of a completed TPS bucket.
+A zero also requires stable, bracketing postprocessor hop counts for every
+expected worker with the same `ph_counter_epoch`, with no contradictory processor-call counts. Workload transitions,
+restarts, degraded telemetry, and missing brackets can prevent confirmation.
+Grafana uses the selected range end as its evidence cutoff.
 
 ## Postprocessor ClickHouse tx-outcomes sink
 

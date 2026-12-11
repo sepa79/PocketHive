@@ -102,7 +102,8 @@ class SwarmControllerControlPlaneConfigurationTest {
       when(lifecycle.expectedWorkers()).thenReturn(java.util.List.of());
       when(lifecycle.workBindingsSnapshot()).thenReturn(Map.of());
       when(lifecycle.bufferGuards()).thenReturn(java.util.List.of());
-      when(lifecycle.snapshotQueueStats()).thenReturn(Map.of());
+      when(lifecycle.snapshotQueueStats()).thenReturn(
+          new io.pockethive.swarmcontroller.runtime.SwarmQueueSnapshot(java.time.Instant.EPOCH, Map.of()));
       return lifecycle;
     }
 

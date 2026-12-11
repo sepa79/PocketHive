@@ -6,6 +6,8 @@ import io.pockethive.sink.clickhouse.ClickHouseSinkProperties;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -26,6 +28,27 @@ class ClickHouseTxOutcomeSinkTest {
       assertThat(server.bodies).containsExactly(json("first"), json("second"));
       assertThat(server.queries).allMatch(q -> q.equals("query=INSERT+INTO+db.events+FORMAT+JSONEachRow"));
       assertThat(server.auth).containsExactly("Basic dXNlcjpwYXNz", "Basic dXNlcjpwYXNz");
+    }
+  }
+
+  @Test
+  void retriesAnIdlePartialBatchWithoutAnotherWriteOrShutdown() throws Exception {
+    try (var server = new Server()) {
+      var sink = new ClickHouseTxOutcomeSink(server.settings, MAPPER);
+      sink.write(event("prime"));
+      sink.write(event("idle"));
+      assertThat(server.bodies).containsExactly(json("prime"));
+
+      server.responses.add(500);
+      server.settings.setFlushIntervalMs(30);
+      sink.startFlushTimer();
+      try {
+        assertThat(server.successes.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(server.bodies).containsExactly(json("prime"), json("idle"), json("idle"));
+      } finally {
+        sink.flushOnShutdown();
+      }
+      assertThat(server.bodies).containsExactly(json("prime"), json("idle"), json("idle"));
     }
   }
 
@@ -130,6 +153,7 @@ class ClickHouseTxOutcomeSinkTest {
     final List<String> bodies = new CopyOnWriteArrayList<>();
     final List<String> queries = new CopyOnWriteArrayList<>();
     final List<String> auth = new CopyOnWriteArrayList<>();
+    final CountDownLatch successes = new CountDownLatch(2);
     final ConcurrentLinkedQueue<Integer> responses = new ConcurrentLinkedQueue<>();
     Server() throws Exception {
       server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -143,6 +167,7 @@ class ClickHouseTxOutcomeSinkTest {
         exchange.sendResponseHeaders(status, body.length);
         exchange.getResponseBody().write(body);
         exchange.close();
+        if (status == 200) successes.countDown();
       });
       server.start();
       settings.setEndpoint(" http://127.0.0.1:" + server.getAddress().getPort() + "/ ");

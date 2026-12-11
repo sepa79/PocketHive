@@ -2,30 +2,38 @@
   "annotations": {
     "list": [
       {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "P60BB12A89CB6DC1C"
-      },
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "P60BB12A89CB6DC1C"
+        },
         "enable": true,
         "hide": false,
         "iconColor": "rgba(255, 120, 10, 1)",
         "name": "Journal WARN/ERROR",
-        "rawQuery": true,
         "type": "tags",
-        "query": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(scope,''),' ',COALESCE(swarm_id,''),' ',COALESCE(kind,''),' ',COALESCE(type,'')) AS text, severity AS tags\nFROM journal_event\nWHERE $__timeFilter(ts)\n  AND scope = 'SWARM'\n  AND severity IN ('WARN','ERROR')\n  AND swarm_id ~ '${swarm:regex}'\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        "target": {
+          "refId": "Anno",
+          "format": "table",
+          "editorMode": "code",
+          "rawSql": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(scope,''),' ',COALESCE(swarm_id,''),' ',COALESCE(kind,''),' ',COALESCE(type,'')) AS text, severity AS tags\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz\n  AND scope = 'SWARM'\n  AND swarm_id IS NOT NULL\n  AND COALESCE(swarm_id IN (${swarm:sqlstring}), TRUE)\n  AND severity IN ('WARN','ERROR')\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        }
       },
       {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "P60BB12A89CB6DC1C"
-      },
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "P60BB12A89CB6DC1C"
+        },
         "enable": true,
         "hide": false,
         "iconColor": "rgba(76, 175, 80, 1)",
-        "name": "Swarm lifecycle outcomes",
-        "rawQuery": true,
+        "name": "Swarm lifecycle events",
         "type": "tags",
-        "query": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(swarm_id,''),' ',COALESCE(type,''),' ',COALESCE(data->>'status','')) AS text, CONCAT('lifecycle,',severity,',',type) AS tags\nFROM journal_event\nWHERE $__timeFilter(ts)\n  AND scope = 'SWARM'\n  AND kind = 'outcome'\n  AND type IN ('swarm-create','swarm-start','swarm-stop','swarm-remove')\n  AND swarm_id ~ '${swarm:regex}'\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        "target": {
+          "refId": "Anno",
+          "format": "table",
+          "editorMode": "code",
+          "rawSql": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(swarm_id,''),' ',COALESCE(type,''),' ',COALESCE(kind,''),' ',COALESCE(data->>'status','')) AS text, CONCAT('lifecycle,',severity,',',type) AS tags\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz\n  AND scope = 'SWARM'\n  AND swarm_id IS NOT NULL\n  AND COALESCE(swarm_id IN (${swarm:sqlstring}), TRUE)\n  AND kind IN ('outcome', 'result')\n  AND type IN ('swarm-create','swarm-start','swarm-stop','swarm-remove')\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        }
       }
     ]
   },
@@ -43,7 +51,6 @@
   "templating": {
     "list": [
       {
-        "allValue": ".*",
         "current": {
           "selected": true,
           "text": "All",
@@ -53,19 +60,20 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "definition": "SELECT DISTINCT swarmId FROM ph_metrics_samples WHERE $__timeFilter(eventTime) ORDER BY swarmId",
+        "definition": "SELECT DISTINCT swarmId FROM ph_metrics_samples WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms ORDER BY swarmId",
         "hide": 0,
         "includeAll": true,
         "label": "Swarm",
         "multi": true,
         "name": "swarm",
         "options": [],
-        "query": "SELECT DISTINCT swarmId FROM ph_metrics_samples WHERE $__timeFilter(eventTime) ORDER BY swarmId",
+        "query": "SELECT DISTINCT swarmId FROM ph_metrics_samples WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms ORDER BY swarmId",
         "refresh": 1,
         "regex": "",
         "skipUrlSync": false,
         "type": "query",
-        "sort": 1
+        "sort": 1,
+        "allValue": "NULL"
       }
     ]
   },
@@ -73,8 +81,52 @@
   "timezone": "",
   "title": "PocketHive Pipeline Observability",
   "uid": "pockethive-pipeline",
-  "version": 3,
+  "version": 6,
   "panels": [
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Journal annotation coverage",
+      "description": "Each annotation stream displays its latest 500 matching events. Coverage reports how many match the selected time and swarm filters, even when annotation markers overlap.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "P60BB12A89CB6DC1C"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "P60BB12A89CB6DC1C"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH totals AS (\n  SELECT count(*) FILTER (WHERE severity IN ('WARN','ERROR')) AS warnings,\n    count(*) FILTER (WHERE kind IN ('outcome', 'result') AND type IN ('swarm-create','swarm-start','swarm-stop','swarm-remove')) AS lifecycle\n  FROM journal_event\n  WHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz\n  AND scope = 'SWARM'\n  AND swarm_id IS NOT NULL\n  AND COALESCE(swarm_id IN (${swarm:sqlstring}), TRUE)\n    AND (severity IN ('WARN','ERROR') OR (kind IN ('outcome', 'result') AND type IN ('swarm-create','swarm-start','swarm-stop','swarm-remove')))\n)\nSELECT\n  CASE WHEN warnings > 500 THEN 'Truncated: latest 500 of ' || warnings ELSE 'Complete: ' || warnings END AS \"Warnings / errors\",\n  CASE WHEN lifecycle > 500 THEN 'Truncated: latest 500 of ' || lifecycle ELSE 'Complete: ' || lifecycle END AS \"Lifecycle events\"\nFROM totals"
+        }
+      ]
+    },
     {
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -100,7 +152,10 @@
               }
             ]
           },
-          "unit": "ops"
+          "unit": "ops",
+          "custom": {
+            "showPoints": "auto"
+          }
         },
         "overrides": []
       },
@@ -108,7 +163,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 0
+        "y": 4
       },
       "id": 1,
       "options": {
@@ -128,12 +183,28 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  time,\n  series,\n  if(seconds > 0, greatest(last_value - first_value, 0) / seconds, 0) AS value\nFROM (\n  SELECT\n    toStartOfInterval(eventTime, toIntervalSecond(greatest($__interval_s, 300))) AS time,\n    concat(instance, ' (', swarmId, ')') AS series,\n    dateDiff('second', min(eventTime), max(eventTime)) AS seconds,\n    argMin(value, eventTime) AS first_value,\n    argMax(value, eventTime) AS last_value\n  FROM ph_metrics_samples\n  WHERE $__timeFilter(eventTime)\n    AND metricName = 'ph_processor_calls_total'\n    AND statistic = 'COUNT'\n    AND role = 'postprocessor'\n    AND swarmId ~ '${swarm:regex}'\n  GROUP BY time, series\n)\nORDER BY time, series",
+          "rawSql": "WITH\n  $__fromTime_ms AS range_start,\n  $__toTime_ms AS range_end,\n  30000 AS max_gap_ms,\n  greatest($__interval_s, 300) AS bucket_seconds,\n  samples AS (\n    SELECT eventTime, swarmId, runId, instance,\n      min(value) AS counter_value,\n      min(value) = max(value) AND countIf(NOT isFinite(value) OR value < 0) = 0 AS coherent\n    FROM ph_metrics_samples\n    WHERE eventTime >= range_start - toIntervalMillisecond(max_gap_ms)\n      AND eventTime < range_end\n      AND metricName = 'ph_processor_calls_total'\n      AND statistic = 'COUNT'\n      AND role = 'postprocessor'\n      AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n    GROUP BY eventTime, swarmId, runId, instance\n  ),\n  adjacent_samples AS (\n    SELECT eventTime, swarmId, runId, instance, counter_value, coherent,\n      lagInFrame(toNullable(counter_value), 1) OVER ordered AS previous_value,\n      lagInFrame(coherent, 1, 0) OVER ordered AS previous_coherent,\n      lagInFrame(toNullable(eventTime), 1) OVER ordered AS previous_time\n    FROM samples\n    WINDOW ordered AS (\n      PARTITION BY swarmId, runId, instance ORDER BY eventTime\n      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n    )\n  ),\n  intervals AS (\n    SELECT eventTime, swarmId, runId, instance,\n      counter_value - previous_value AS events,\n      dateDiff('millisecond', previous_time, eventTime) AS elapsed_ms,\n      coherent AND previous_coherent AND elapsed_ms BETWEEN 1 AND max_gap_ms AND events >= 0 AS usable\n    FROM adjacent_samples\n    WHERE eventTime >= range_start\n  )\nSELECT\n  greatest(toStartOfInterval(eventTime, toIntervalSecond(bucket_seconds)), range_start) AS time,\n  concat('worker ', toJSONString(instance), ' | swarm ', toJSONString(swarmId), ' | run ', if(empty(runId), '(missing)', toJSONString(runId))) AS series,\n  1000.0 * sumIf(events, usable) / nullIf(sumIf(elapsed_ms, usable), 0) AS value\nFROM intervals\nGROUP BY time, series\nORDER BY time, series",
           "refId": "A"
         }
       ],
+      "description": "Rates use consecutive samples from the same run and processor instance. The interval is attributed to its later sample and weighted by elapsed time. Counter resets and sample gaps over 30 seconds are excluded. A bucket without a usable interval has no data. An unchanged counter over a valid interval is zero. Each series identifies its run. Conflicting observations at one timestamp invalidate the adjoining intervals.",
       "title": "Processor Calls (events/s)",
-      "type": "timeseries"
+      "type": "timeseries",
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "many"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "^(?:value(?:_ms)?|txns)\\s+(.+)$",
+            "renamePattern": "$1"
+          }
+        }
+      ]
     },
     {
       "datasource": {
@@ -160,7 +231,10 @@
               }
             ]
           },
-          "unit": "op/s"
+          "unit": "op/s",
+          "custom": {
+            "showPoints": "auto"
+          }
         },
         "overrides": []
       },
@@ -168,7 +242,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 0
+        "y": 4
       },
       "id": 2,
       "options": {
@@ -188,12 +262,28 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  time,\n  series,\n  if(seconds > 0, greatest(last_value - first_value, 0) / seconds, 0) AS value\nFROM (\n  SELECT\n    toStartOfInterval(eventTime, toIntervalSecond(greatest($__interval_s, 300))) AS time,\n    concat(instance, ' (', swarmId, ')') AS series,\n    dateDiff('second', min(eventTime), max(eventTime)) AS seconds,\n    argMin(value, eventTime) AS first_value,\n    argMax(value, eventTime) AS last_value\n  FROM ph_metrics_samples\n  WHERE $__timeFilter(eventTime)\n    AND metricName = 'ph_errors_total'\n    AND statistic = 'COUNT'\n    AND role = 'postprocessor'\n    AND swarmId ~ '${swarm:regex}'\n  GROUP BY time, series\n)\nORDER BY time, series",
+          "rawSql": "WITH\n  $__fromTime_ms AS range_start,\n  $__toTime_ms AS range_end,\n  30000 AS max_gap_ms,\n  greatest($__interval_s, 300) AS bucket_seconds,\n  samples AS (\n    SELECT eventTime, swarmId, runId, instance,\n      min(value) AS counter_value,\n      min(value) = max(value) AND countIf(NOT isFinite(value) OR value < 0) = 0 AS coherent\n    FROM ph_metrics_samples\n    WHERE eventTime >= range_start - toIntervalMillisecond(max_gap_ms)\n      AND eventTime < range_end\n      AND metricName = 'ph_errors_total'\n      AND statistic = 'COUNT'\n      AND role = 'postprocessor'\n      AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n    GROUP BY eventTime, swarmId, runId, instance\n  ),\n  adjacent_samples AS (\n    SELECT eventTime, swarmId, runId, instance, counter_value, coherent,\n      lagInFrame(toNullable(counter_value), 1) OVER ordered AS previous_value,\n      lagInFrame(coherent, 1, 0) OVER ordered AS previous_coherent,\n      lagInFrame(toNullable(eventTime), 1) OVER ordered AS previous_time\n    FROM samples\n    WINDOW ordered AS (\n      PARTITION BY swarmId, runId, instance ORDER BY eventTime\n      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n    )\n  ),\n  intervals AS (\n    SELECT eventTime, swarmId, runId, instance,\n      counter_value - previous_value AS events,\n      dateDiff('millisecond', previous_time, eventTime) AS elapsed_ms,\n      coherent AND previous_coherent AND elapsed_ms BETWEEN 1 AND max_gap_ms AND events >= 0 AS usable\n    FROM adjacent_samples\n    WHERE eventTime >= range_start\n  )\nSELECT\n  greatest(toStartOfInterval(eventTime, toIntervalSecond(bucket_seconds)), range_start) AS time,\n  concat('worker ', toJSONString(instance), ' | swarm ', toJSONString(swarmId), ' | run ', if(empty(runId), '(missing)', toJSONString(runId))) AS series,\n  1000.0 * sumIf(events, usable) / nullIf(sumIf(elapsed_ms, usable), 0) AS value\nFROM intervals\nGROUP BY time, series\nORDER BY time, series",
           "refId": "A"
         }
       ],
+      "description": "Rates use consecutive samples from the same run and processor instance. The interval is attributed to its later sample and weighted by elapsed time. Counter resets and sample gaps over 30 seconds are excluded. A bucket without a usable interval has no data. An unchanged counter over a valid interval is zero. Each series identifies its run. Conflicting observations at one timestamp invalidate the adjoining intervals.",
       "title": "Error Rate (events/s)",
-      "type": "timeseries"
+      "type": "timeseries",
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "many"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "^(?:value(?:_ms)?|txns)\\s+(.+)$",
+            "renamePattern": "$1"
+          }
+        }
+      ]
     },
     {
       "datasource": {
@@ -220,7 +310,10 @@
               }
             ]
           },
-          "unit": "ms"
+          "unit": "ms",
+          "custom": {
+            "showPoints": "auto"
+          }
         },
         "overrides": []
       },
@@ -228,7 +321,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 9
+        "y": 13
       },
       "id": 3,
       "options": {
@@ -248,12 +341,28 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  time,\n  series,\n  if(sumIf(delta_value, statistic = 'COUNT') > 0,\n     sumIf(delta_value, statistic = 'SUM') / sumIf(delta_value, statistic = 'COUNT'),\n     0) AS value\nFROM (\n  SELECT\n    toStartOfInterval(eventTime, toIntervalSecond(greatest($__interval_s, 300))) AS time,\n    concat(instance, ' (', swarmId, ')') AS series,\n    statistic,\n    greatest(argMax(value, eventTime) - argMin(value, eventTime), 0) AS delta_value\n  FROM ph_metrics_samples\n  WHERE $__timeFilter(eventTime)\n    AND metricName = 'ph_processor_latency_ms'\n    AND statistic IN ('SUM', 'COUNT')\n    AND role = 'postprocessor'\n    AND swarmId ~ '${swarm:regex}'\n  GROUP BY time, series, statistic\n)\nGROUP BY time, series\nORDER BY time, series",
+          "rawSql": "WITH\n  $__fromTime_ms AS range_start,\n  $__toTime_ms AS range_end,\n  30000 AS max_gap_ms,\n  samples AS (\n    SELECT\n      eventTime, swarmId, runId, instance,\n      maxIf(value, statistic = 'SUM') AS latency_sum,\n      maxIf(value, statistic = 'COUNT') AS latency_count,\n      countIf(statistic = 'SUM') > 0 AND countIf(statistic = 'COUNT') > 0\n        AND minIf(value, statistic = 'SUM') = latency_sum\n        AND minIf(value, statistic = 'COUNT') = latency_count\n        AND countIf(NOT isFinite(value) OR value < 0) = 0 AS coherent\n    FROM ph_metrics_samples\n    WHERE eventTime >= range_start - toIntervalMillisecond(max_gap_ms)\n      AND eventTime < range_end\n      AND metricName = 'ph_processor_latency_ms'\n      AND statistic IN ('SUM', 'COUNT')\n      AND role = 'postprocessor'\n      AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n    GROUP BY eventTime, swarmId, runId, instance\n  ),\n  deltas AS (\n    SELECT eventTime, swarmId, runId, instance, coherent,\n      lagInFrame(coherent, 1, 0) OVER ordered AS previous_coherent,\n      latency_sum - lagInFrame(toNullable(latency_sum), 1) OVER ordered AS latency_delta,\n      latency_count - lagInFrame(toNullable(latency_count), 1) OVER ordered AS count_delta,\n      dateDiff('millisecond', lagInFrame(toNullable(eventTime), 1) OVER ordered, eventTime) AS elapsed_ms\n    FROM samples\n    WINDOW ordered AS (\n      PARTITION BY swarmId, runId, instance ORDER BY eventTime\n      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n    )\n  ),\n  intervals AS (\n    SELECT *, coherent AND previous_coherent AND elapsed_ms BETWEEN 1 AND max_gap_ms AND count_delta > 0 AND latency_delta >= 0 AS usable\n    FROM deltas\n    WHERE eventTime >= range_start\n  )\nSELECT\n  greatest(toDateTime64(toStartOfInterval(eventTime, toIntervalSecond(greatest($__interval_s, 300))), 3, 'UTC'), range_start) AS time,\n  concat('worker ', toJSONString(instance), ' | swarm ', toJSONString(swarmId), ' | run ', if(empty(runId), '(missing)', toJSONString(runId))) AS series,\n  sumIf(latency_delta, usable) / nullIf(sumIf(count_delta, usable), 0) AS value\nFROM intervals\nGROUP BY time, series\nORDER BY time, series",
           "refId": "A"
         }
       ],
       "title": "Processor Latency (avg ms)",
-      "type": "timeseries"
+      "type": "timeseries",
+      "description": "Average latency per run and worker from paired sum and count deltas. Intervals are assigned to the later sample. Resets, gaps over 30 seconds, and buckets without valid observations yield no measurement. Incomplete or conflicting observations interrupt the sequence.",
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "many"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "^(?:value(?:_ms)?|txns)\\s+(.+)$",
+            "renamePattern": "$1"
+          }
+        }
+      ]
     },
     {
       "datasource": {
@@ -280,7 +389,10 @@
               }
             ]
           },
-          "unit": "ms"
+          "unit": "ms",
+          "custom": {
+            "showPoints": "auto"
+          }
         },
         "overrides": []
       },
@@ -288,7 +400,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 9
+        "y": 13
       },
       "id": 4,
       "options": {
@@ -308,12 +420,28 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n  concat(instance, ' (', swarmId, ')') AS series,\n  argMax(value, eventTime) AS value\nFROM ph_metrics_samples\nWHERE $__timeFilter(eventTime)\n  AND metricName = 'ph_processor_latency_avg_ms'\n  AND statistic = 'VALUE'\n  AND role = 'postprocessor'\n  AND swarmId ~ '${swarm:regex}'\nGROUP BY time, series\nORDER BY time, series",
+          "rawSql": "SELECT\n  greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time,\n  concat('worker ', toJSONString(instance), ' | swarm ', toJSONString(swarmId), ' | run ', if(empty(runId), '(missing)', toJSONString(runId))) AS series,\n  if(argMax(value, tuple(eventTime, -value)) = argMax(value, tuple(eventTime, value)),\n     argMax(value, tuple(eventTime, value)), NULL) AS value\nFROM ph_metrics_samples\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND metricName = 'ph_processor_latency_avg_ms'\n  AND statistic = 'VALUE'\n  AND role = 'postprocessor'\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\nGROUP BY time, series\nORDER BY time, series",
           "refId": "A"
         }
       ],
       "title": "Processor Average Latency (lifetime ms)",
-      "type": "timeseries"
+      "type": "timeseries",
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "many"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "^(?:value(?:_ms)?|txns)\\s+(.+)$",
+            "renamePattern": "$1"
+          }
+        }
+      ],
+      "description": "Displays the latest observation per bucket and run. Conflicting observations at the latest timestamp leave a gap."
     },
     {
       "datasource": {
@@ -340,7 +468,10 @@
               }
             ]
           },
-          "unit": "short"
+          "unit": "short",
+          "custom": {
+            "showPoints": "auto"
+          }
         },
         "overrides": []
       },
@@ -348,7 +479,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 22
       },
       "id": 5,
       "options": {
@@ -368,12 +499,28 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  toStartOfInterval(eventTime, toIntervalSecond(greatest($__interval_s, 10))) AS time,\n  concat(if(labels['queue'] = '', instance, labels['queue']), ' (', swarmId, ')') AS series,\n  argMax(value, eventTime) AS value\nFROM ph_metrics_samples\nWHERE $__timeFilter(eventTime)\n  AND metricName = 'ph_swarm_queue_depth'\n  AND statistic = 'VALUE'\n  AND swarmId ~ '${swarm:regex}'\nGROUP BY time, series\nORDER BY time, series",
+          "rawSql": "WITH queue_observations AS (\n  SELECT eventTime AS observed_at, swarmId, runId, labels['queue'] AS queue,\n    uniqExact(tuple(labels['status'], value)) = 1\n      AND any(labels['status']) = 'observed' AND isFinite(max(value)) AND max(value) >= 0 AS valid,\n    max(value) AS depth\n  FROM ph_metrics_samples\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND metricName = 'ph_swarm_queue_observation'\n  AND role = 'swarm-controller' AND labels['queue'] != ''\n  AND statistic = 'VALUE'\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\nGROUP BY eventTime, swarmId, runId, queue\n)\nSELECT\n  greatest(toDateTime64(toStartOfInterval(observed_at, toIntervalSecond(greatest($__interval_s, 10))), 3, 'UTC'), $__fromTime_ms) AS time,\n  concat('queue ', toJSONString(queue), ' | swarm ', toJSONString(swarmId), ' | run ',\n    if(empty(runId), '(missing)', toJSONString(runId))) AS series,\n  if(argMax(valid, observed_at), argMax(depth, observed_at), NULL) AS value\nFROM queue_observations\nGROUP BY time, series\nORDER BY time, series",
           "refId": "A"
         }
       ],
-      "title": "ph_swarm_queue_depth (messages)",
-      "type": "timeseries"
+      "title": "Observed queue depth (messages)",
+      "type": "timeseries",
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "many"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "^(?:value(?:_ms)?|txns)\\s+(.+)$",
+            "renamePattern": "$1"
+          }
+        }
+      ],
+      "description": "Ready-message depth from controller broker probes. Missing, unavailable, and conflicting samples leave gaps in the series."
     }
   ]
 }

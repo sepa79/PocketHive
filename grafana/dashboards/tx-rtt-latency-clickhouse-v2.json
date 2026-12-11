@@ -36,7 +36,7 @@
             "lineInterpolation": "linear",
             "lineWidth": 1,
             "pointSize": 4,
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": true
           },
           "thresholds": {
@@ -75,7 +75,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  time,\n  series,\n  value_ms\nFROM (\n  SELECT\n    time,\n    concat(segment, ' | ', label) AS series,\n    value_ms\n  FROM (\n    SELECT\n      toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n      concat(swarmId, ' | ', if(callIdKey = '', 'unknown', callIdKey), ' | ', if(businessCodeKey = '', 'n/a', businessCodeKey)) AS segment,\n      quantilesTDigest(0.50, 0.95, 0.99)(processorDurationMs) AS qs\n    FROM ph_tx_outcome_v2\n    WHERE $__timeFilter(eventTime)\n      AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n      AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n      AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\n    GROUP BY time, swarmId, callIdKey, businessCodeKey\n  )\n  ARRAY JOIN ['p50', 'p95', 'p99'] AS label, [qs[1], qs[2], qs[3]] AS value_ms\n)\nORDER BY time, series",
+          "rawSql": "SELECT\n  time,\n  series,\n  value_ms\nFROM (\n  SELECT\n    time,\n    concat(segment, ' | ', label) AS series,\n    value_ms\n  FROM (\n    SELECT\n      greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time,\n      concat(toJSONString(swarmId), ' | ', if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)), ' | ', if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode))) AS segment,\n      quantilesTDigest(0.50, 0.95, 0.99)(processorDurationMs) AS qs\n    FROM ph_tx_outcome_v2 AS outcome\n    WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n      AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n      AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n      AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n    GROUP BY time, swarmId, outcome.callId, outcome.businessCode\n  )\n  ARRAY JOIN ['p50', 'p95', 'p99'] AS label, [qs[1], qs[2], qs[3]] AS value_ms\n)\nORDER BY time, series",
           "refId": "A"
         }
       ],
@@ -114,7 +114,7 @@
             "lineInterpolation": "linear",
             "lineWidth": 1,
             "pointSize": 4,
-            "showPoints": "never",
+            "showPoints": "auto",
             "spanNulls": true
           },
           "thresholds": {
@@ -153,7 +153,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  time,\n  series,\n  pct\nFROM (\n  SELECT\n    time,\n    concat(segment, ' | ', label) AS series,\n    pct\n  FROM (\n    SELECT\n      toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n      concat(swarmId, ' | ', if(callIdKey = '', 'unknown', callIdKey), ' | ', if(businessCodeKey = '', 'n/a', businessCodeKey)) AS segment,\n      avg(if(processorDurationMs > 1000, 1, 0)) * 100 AS over_1s,\n      avg(if(processorDurationMs > 2000, 1, 0)) * 100 AS over_2s,\n      avg(if(processorDurationMs > 5000, 1, 0)) * 100 AS over_5s\n    FROM ph_tx_outcome_v2\n    WHERE $__timeFilter(eventTime)\n      AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n      AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n      AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\n    GROUP BY time, swarmId, callIdKey, businessCodeKey\n  )\n  ARRAY JOIN ['>1s', '>2s', '>5s'] AS label, [over_1s, over_2s, over_5s] AS pct\n)\nORDER BY time, series",
+          "rawSql": "SELECT\n  time,\n  series,\n  pct\nFROM (\n  SELECT\n    time,\n    concat(segment, ' | ', label) AS series,\n    pct\n  FROM (\n    SELECT\n      greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time,\n      concat(toJSONString(swarmId), ' | ', if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)), ' | ', if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode))) AS segment,\n      avg(if(processorDurationMs > 1000, 1, 0)) * 100 AS over_1s,\n      avg(if(processorDurationMs > 2000, 1, 0)) * 100 AS over_2s,\n      avg(if(processorDurationMs > 5000, 1, 0)) * 100 AS over_5s\n    FROM ph_tx_outcome_v2 AS outcome\n    WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n      AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n      AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n      AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n    GROUP BY time, swarmId, outcome.callId, outcome.businessCode\n  )\n  ARRAY JOIN ['>1s', '>2s', '>5s'] AS label, [over_1s, over_2s, over_5s] AS pct\n)\nORDER BY time, series",
           "refId": "A"
         }
       ],
@@ -231,7 +231,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n  concat(swarmId, ' | ', if(callIdKey = '', 'unknown', callIdKey), ' | ', if(businessCodeKey = '', 'n/a', businessCodeKey)) AS segment,\n  max(processorDurationMs) AS max_rtt_ms\nFROM ph_tx_outcome_v2\nWHERE $__timeFilter(eventTime)\n  AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n  AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n  AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\nGROUP BY time, swarmId, callIdKey, businessCodeKey\nORDER BY time, segment",
+          "rawSql": "SELECT\n  greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time,\n  concat(toJSONString(swarmId), ' | ', if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)), ' | ', if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode))) AS segment,\n  max(processorDurationMs) AS max_rtt_ms\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\nGROUP BY time, swarmId, outcome.callId, outcome.businessCode\nORDER BY time, segment",
           "refId": "A"
         }
       ],
@@ -319,7 +319,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT\n  swarmId,\n  if(callIdKey = '', 'unknown', callIdKey) AS call_id,\n  if(businessCodeKey = '', 'n/a', businessCodeKey) AS business_code,\n  count() AS txns,\n  quantileTDigest(0.95)(processorDurationMs) AS p95_rtt_ms,\n  quantileTDigest(0.99)(processorDurationMs) AS p99_rtt_ms,\n  max(processorDurationMs) AS max_rtt_ms,\n  avg(processorSuccess) * 100 AS processor_success_pct,\n  avg(businessSuccess) * 100 AS business_success_pct\nFROM ph_tx_outcome_v2\nWHERE $__timeFilter(eventTime)\n  AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n  AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n  AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\nGROUP BY swarmId, call_id, business_code\nORDER BY max_rtt_ms DESC\nLIMIT 100",
+          "rawSql": "SELECT\n  swarmId,\n  multiIf(empty(outcome.callId), '(missing)', outcome.callId = '(missing)' OR startsWith(outcome.callId, '\"'), toJSONString(outcome.callId), outcome.callId) AS call_id,\n  multiIf(empty(outcome.businessCode), '(missing)', outcome.businessCode = '(missing)' OR startsWith(outcome.businessCode, '\"'), toJSONString(outcome.businessCode), outcome.businessCode) AS business_code,\n  count() AS txns,\n  quantileTDigest(0.95)(processorDurationMs) AS p95_rtt_ms,\n  quantileTDigest(0.99)(processorDurationMs) AS p99_rtt_ms,\n  max(processorDurationMs) AS max_rtt_ms,\n  avg(processorSuccess) * 100 AS processor_success_pct,\n  avg(businessSuccess) * 100 AS business_success_pct\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\nGROUP BY swarmId, call_id, business_code\nORDER BY max_rtt_ms DESC\nLIMIT 100",
           "refId": "A"
         }
       ],
@@ -345,20 +345,19 @@
           "text": "All",
           "value": "$__all"
         },
-        "allValue": ".*",
         "datasource": {
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "definition": "SELECT DISTINCT swarmId FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) ORDER BY swarmId",
+        "definition": "SELECT DISTINCT swarmId\nFROM ph_tx_outcome_v2\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND swarmId != ''\nORDER BY swarmId",
         "hide": 0,
         "includeAll": true,
         "label": "Swarm",
         "multi": true,
         "name": "swarm",
         "options": [],
-        "query": "SELECT DISTINCT swarmId FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) ORDER BY swarmId",
-        "refresh": 1,
+        "query": "SELECT DISTINCT swarmId\nFROM ph_tx_outcome_v2\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND swarmId != ''\nORDER BY swarmId",
+        "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
         "sort": 1,
@@ -370,24 +369,24 @@
           "text": "All",
           "value": "$__all"
         },
-        "allValue": ".*",
         "datasource": {
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "definition": "SELECT DISTINCT callIdKey FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) AND callIdKey != '' ORDER BY callIdKey LIMIT 500",
+        "definition": "SELECT DISTINCT\n  hex(concat(':', outcome.callId)) AS __value,\n  multiIf(empty(outcome.callId), '(missing)', outcome.callId = '(missing)' OR startsWith(outcome.callId, '\"'), toJSONString(outcome.callId), outcome.callId) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\nORDER BY __text, __value",
         "hide": 0,
         "includeAll": true,
         "label": "Call ID",
         "multi": true,
         "name": "callId",
         "options": [],
-        "query": "SELECT DISTINCT callIdKey FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) AND callIdKey != '' ORDER BY callIdKey LIMIT 500",
-        "refresh": 1,
+        "query": "SELECT DISTINCT\n  hex(concat(':', outcome.callId)) AS __value,\n  multiIf(empty(outcome.callId), '(missing)', outcome.callId = '(missing)' OR startsWith(outcome.callId, '\"'), toJSONString(outcome.callId), outcome.callId) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\nORDER BY __text, __value",
+        "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
         "sort": 1,
-        "type": "query"
+        "type": "query",
+        "allowCustomValue": false
       },
       {
         "current": {
@@ -395,24 +394,24 @@
           "text": "All",
           "value": "$__all"
         },
-        "allValue": ".*",
         "datasource": {
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "definition": "SELECT DISTINCT if(businessCodeKey = '', 'n/a', businessCodeKey) AS businessCodeLabel FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) ORDER BY businessCodeLabel LIMIT 500",
+        "definition": "SELECT DISTINCT\n  hex(concat(':', outcome.businessCode)) AS __value,\n  multiIf(empty(outcome.businessCode), '(missing)', outcome.businessCode = '(missing)' OR startsWith(outcome.businessCode, '\"'), toJSONString(outcome.businessCode), outcome.businessCode) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\nORDER BY __text, __value",
         "hide": 0,
         "includeAll": true,
         "label": "Business Code",
         "multi": true,
         "name": "businessCode",
         "options": [],
-        "query": "SELECT DISTINCT if(businessCodeKey = '', 'n/a', businessCodeKey) AS businessCodeLabel FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) ORDER BY businessCodeLabel LIMIT 500",
-        "refresh": 1,
+        "query": "SELECT DISTINCT\n  hex(concat(':', outcome.businessCode)) AS __value,\n  multiIf(empty(outcome.businessCode), '(missing)', outcome.businessCode = '(missing)' OR startsWith(outcome.businessCode, '\"'), toJSONString(outcome.businessCode), outcome.businessCode) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\nORDER BY __text, __value",
+        "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
         "sort": 1,
-        "type": "query"
+        "type": "query",
+        "allowCustomValue": false
       }
     ]
   },
@@ -424,6 +423,6 @@
   "timezone": "",
   "title": "Tx RTT Latency & Tail (ClickHouse v2)",
   "uid": "ph-tx-rtt-latency-ch-v2",
-  "version": 4,
+  "version": 7,
   "weekStart": ""
 }

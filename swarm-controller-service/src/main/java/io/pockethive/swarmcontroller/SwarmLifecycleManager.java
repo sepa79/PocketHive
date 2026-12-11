@@ -14,7 +14,6 @@ import io.pockethive.manager.ports.ComputeAdapter;
 import io.pockethive.manager.runtime.ConfigFanout;
 import io.pockethive.sink.clickhouse.ClickHouseSinkProperties;
 import io.pockethive.swarm.model.TrafficPolicy;
-import io.pockethive.manager.runtime.QueueStats;
 import io.pockethive.swarmcontroller.config.SwarmControllerProperties;
 import io.pockethive.swarmcontroller.infra.amqp.SwarmQueueMetrics;
 import io.pockethive.swarmcontroller.runtime.SwarmQueueStatsCollector;
@@ -22,6 +21,7 @@ import io.pockethive.swarmcontroller.runtime.SwarmRuntimeCore;
 import io.pockethive.swarmcontroller.runtime.SwarmRuntimeInfrastructure;
 import io.pockethive.swarmcontroller.runtime.SwarmWorkerSpecFactory;
 import io.pockethive.swarmcontroller.runtime.WorkerWorkConfigurationPort;
+import io.pockethive.swarmcontroller.runtime.SwarmQueueSnapshot;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -120,7 +120,7 @@ public class SwarmLifecycleManager implements SwarmLifecycle {
     SwarmRuntimeInfrastructure runtimeInfrastructure = new SwarmRuntimeInfrastructure(
         amqp, properties, workResources, computeAdapter, queueMetrics);
     SwarmQueueStatsCollector queueStatsCollector = new SwarmQueueStatsCollector(
-        queueStatsPort, queueMetrics);
+        queueStatsPort, queueMetrics, properties.getMetrics().publishInterval());
     WorkerStatusRequestCallback statusRequests = new SwarmWorkerStatusRequestPublisher(
         controlPublisher, properties.getSwarmId(), instanceId);
 
@@ -257,7 +257,7 @@ public class SwarmLifecycleManager implements SwarmLifecycle {
   }
 
   @Override
-  public Map<String, QueueStats> snapshotQueueStats() {
+  public SwarmQueueSnapshot snapshotQueueStats() {
     return core.snapshotQueueStats();
   }
 

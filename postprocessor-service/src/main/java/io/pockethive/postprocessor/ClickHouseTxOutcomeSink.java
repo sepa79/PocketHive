@@ -4,35 +4,53 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.pockethive.sink.clickhouse.ClickHouseInsert;
 import io.pockethive.sink.clickhouse.ClickHouseJsonEachRowTransport;
 import io.pockethive.sink.clickhouse.ClickHouseSinkProperties;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Responsibility: serialize and buffer transaction outcomes using its existing flush/failure policy.
- * Must not: construct ClickHouse HTTP requests, credentials or INSERT destinations.
+ * Responsibility: Serialize and buffer transaction outcomes and flush pending batches during traffic and idle periods.
+ * Must not: Construct ClickHouse HTTP requests, credentials or INSERT destinations.
  * Contract: RESP-CLICKHOUSE-INSERT — docs/architecture/runtime-responsibilities.md#resp-clickhouse-insert.
  */
 @Component
 class ClickHouseTxOutcomeSink implements TxOutcomeSink {
 
+  private static final Logger log = LoggerFactory.getLogger(ClickHouseTxOutcomeSink.class);
+
   private final ClickHouseSinkProperties properties;
   private final ObjectMapper objectMapper;
   private final ClickHouseJsonEachRowTransport transport;
-  private final ConcurrentLinkedQueue<String> buffer = new ConcurrentLinkedQueue<>();
-  private final AtomicInteger bufferedCount = new AtomicInteger();
+  private final ArrayDeque<String> buffer = new ArrayDeque<>();
   private final AtomicLong lastFlushAtMs = new AtomicLong();
   private final ReentrantLock flushLock = new ReentrantLock();
+  private ScheduledExecutorService flushTimer;
 
   ClickHouseTxOutcomeSink(ClickHouseSinkProperties properties, ObjectMapper objectMapper) {
     this.properties = Objects.requireNonNull(properties, "properties");
     this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
     this.transport = new ClickHouseJsonEachRowTransport(properties);
+  }
+
+  @PostConstruct
+  void startFlushTimer() {
+    if (!properties.configured()) {
+      return;
+    }
+    long interval = flushIntervalMs();
+    flushTimer = Executors.newSingleThreadScheduledExecutor(
+        Thread.ofPlatform().daemon().name("pockethive-clickhouse-outcome-flush").factory());
+    flushTimer.scheduleWithFixedDelay(this::flushOnTimer, interval, interval, TimeUnit.MILLISECONDS);
   }
 
   @Override
@@ -47,78 +65,92 @@ class ClickHouseTxOutcomeSink implements TxOutcomeSink {
     }
 
     int maxBuffered = Math.max(1, properties.getMaxBufferedEvents());
-    if (bufferedCount.get() >= maxBuffered) {
-      throw new ClickHouseTxOutcomeBufferFullException(
-          "ClickHouse tx-outcome buffer is full: maxBufferedEvents=" + maxBuffered);
+    String line = objectMapper.writeValueAsString(event);
+    int count;
+    synchronized (buffer) {
+      if (buffer.size() >= maxBuffered) {
+        throw new ClickHouseTxOutcomeBufferFullException(
+            "ClickHouse tx-outcome buffer is full: maxBufferedEvents=" + maxBuffered);
+      }
+      buffer.addLast(line);
+      count = buffer.size();
     }
 
-    String line = objectMapper.writeValueAsString(event);
-    buffer.add(line);
-    int count = bufferedCount.incrementAndGet();
-
-    long now = System.currentTimeMillis();
-    int batchSize = Math.max(1, properties.getBatchSize());
-    long flushIntervalMs = Math.max(1L, properties.getFlushIntervalMs());
-    long last = lastFlushAtMs.get();
-
-    if (count >= batchSize || now - last >= flushIntervalMs) {
-      flush(now);
+    if (count >= batchSize() || System.currentTimeMillis() - lastFlushAtMs.get() >= flushIntervalMs()) {
+      flush();
     }
   }
 
   void flush() throws Exception {
-    flush(System.currentTimeMillis());
+    if (flushLock.tryLock()) {
+      try {
+        flushPending();
+      } finally {
+        flushLock.unlock();
+      }
+    }
+  }
+
+  private void flushOnTimer() {
+    try {
+      flush();
+    } catch (Exception failure) {
+      log.warn("Failed to flush buffered ClickHouse transaction outcomes", failure);
+    }
   }
 
   @PreDestroy
   void flushOnShutdown() {
-    try {
-      flush();
-    } catch (Exception ignored) {
+    if (flushTimer != null) {
+      flushTimer.shutdown();
     }
-  }
-
-  private void flush(long nowMs) throws Exception {
-    if (!flushLock.tryLock()) {
-      return;
-    }
+    flushLock.lock();
     try {
-      int totalBuffered = bufferedCount.get();
-      if (totalBuffered <= 0) {
-        lastFlushAtMs.set(nowMs);
-        return;
-      }
-
-      int batchSize = Math.max(1, properties.getBatchSize());
-      int maxBatches = Math.max(1, (totalBuffered + batchSize - 1) / batchSize);
-      ClickHouseInsert insert = transport.prepareInsert();
-      for (int batch = 0; batch < maxBatches; batch++) {
-        var lines = new ArrayList<String>(Math.min(batchSize, bufferedCount.get()));
-        for (int i = 0; i < batchSize; i++) {
-          String line = buffer.poll();
-          if (line == null) {
-            break;
-          }
-          lines.add(line);
-        }
-        if (lines.isEmpty()) {
-          break;
-        }
-        bufferedCount.addAndGet(-lines.size());
-
-        try {
-          insert.write(lines);
-        } catch (Exception ex) {
-          for (String line : lines) {
-            buffer.add(line);
-          }
-          bufferedCount.addAndGet(lines.size());
-          throw ex;
-        }
-      }
-      lastFlushAtMs.set(nowMs);
+      flushPending();
+    } catch (Exception failure) {
+      log.warn("Failed to flush buffered ClickHouse transaction outcomes on shutdown", failure);
     } finally {
       flushLock.unlock();
     }
+  }
+
+  private void flushPending() throws Exception {
+    int pending;
+    synchronized (buffer) {
+      pending = buffer.size();
+    }
+    if (pending == 0) {
+      return;
+    }
+
+    int batchSize = batchSize();
+    ClickHouseInsert insert = transport.prepareInsert();
+    while (pending > 0) {
+      int count = Math.min(batchSize, pending);
+      var lines = new ArrayList<String>(count);
+      synchronized (buffer) {
+        var queued = buffer.iterator();
+        for (int i = 0; i < count; i++) {
+          lines.add(queued.next());
+        }
+      }
+      // Acknowledge only batches ClickHouse accepted. In-flight rows still count toward capacity.
+      insert.write(lines);
+      synchronized (buffer) {
+        for (int i = 0; i < count; i++) {
+          buffer.removeFirst();
+        }
+      }
+      pending -= count;
+    }
+    lastFlushAtMs.set(System.currentTimeMillis());
+  }
+
+  private int batchSize() {
+    return Math.max(1, properties.getBatchSize());
+  }
+
+  private long flushIntervalMs() {
+    return Math.max(1, properties.getFlushIntervalMs());
   }
 }
