@@ -19,6 +19,11 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * Responsibility: Project Micrometer measurements into ClickHouse metric samples.
+ * Must not: Reconstruct missing measurements or infer transaction outcomes.
+ * Contract: Counter reads retain their observation bounds when the cadence query needs timing evidence.
+ */
 public class MicrometerClickHouseMetricsPublisher {
 
   private static final Logger log = LoggerFactory.getLogger(MicrometerClickHouseMetricsPublisher.class);
@@ -96,7 +101,16 @@ public class MicrometerClickHouseMetricsPublisher {
       Meter meter,
       Measurement measurement,
       Instant eventTime) {
+    boolean coverageCounter = "ph_hops".equals(meter.getId().getName())
+        && "COUNT".equals(measurement.getStatistic().name());
+    Instant sampledFrom = coverageCounter ? clock.instant() : eventTime;
     double value = measurement.getValue();
+    Map<String, String> sampleLabels = labels(meter.getId());
+    if (coverageCounter) {
+      // The Grafana proof treats the entire read interval as uncertain.
+      long sampledThrough = clock.instant().toEpochMilli() + 1;
+      sampleLabels.put("ph_observed_through_ms", Long.toString(sampledThrough));
+    }
     if (!Double.isFinite(value)) {
       return Optional.empty();
     }
@@ -105,7 +119,7 @@ public class MicrometerClickHouseMetricsPublisher {
       return Optional.empty();
     }
     return Optional.of(new ClickHouseMetricSample(
-        eventTime,
+        sampledFrom,
         properties.requiredSwarmId(),
         properties.requiredRunId(),
         properties.requiredRole(),
@@ -115,7 +129,7 @@ public class MicrometerClickHouseMetricsPublisher {
         statistic,
         value,
         unit(meter.getId(), measurement),
-        labels(meter.getId())));
+        sampleLabels));
   }
 
   private static ClickHouseMetricKind kind(Meter.Type type) {

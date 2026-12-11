@@ -825,7 +825,7 @@ class SwarmLifecycleManagerTest {
 
     manager.prepare(mapper.writeValueAsString(plan));
 
-    Map<String, QueueStats> snapshot = manager.snapshotQueueStats();
+    Map<String, QueueStats> snapshot = manager.snapshotQueueStats().queues();
 
     QueueStats qin = snapshot.get(queue("qin"));
     assertThat(qin).isNotNull();
@@ -836,6 +836,7 @@ class SwarmLifecycleManagerTest {
 
     QueueStats qout = snapshot.get(queue("qout"));
     assertThat(qout).isNotNull();
+    assertThat(qout.observed()).isFalse();
     assertThat(qout.depth()).isZero();
     assertThat(qout.consumers()).isZero();
     assertThat(qout.oldestAgeSec()).isEqualTo(OptionalLong.empty());
@@ -882,11 +883,11 @@ class SwarmLifecycleManagerTest {
     }).when(amqp).bind(org.mockito.ArgumentMatchers.any());
     org.assertj.core.api.Assertions.assertThatThrownBy(() -> manager.prepare(mapper.writeValueAsString(plan)))
         .hasMessage("bind failed");
-    assertThat(manager.snapshotQueueStats()).containsOnlyKeys(bound.getFirst());
+    assertThat(manager.snapshotQueueStats().queues()).containsOnlyKeys(bound.getFirst());
     manager.remove();
     org.mockito.Mockito.verify(amqp).deleteQueue(bound.getFirst());
     org.mockito.Mockito.verify(amqp, org.mockito.Mockito.never()).deleteQueue(failed.get());
-    assertThat(manager.snapshotQueueStats()).isEmpty();
+    assertThat(manager.snapshotQueueStats().queues()).isEmpty();
   }
 
   @Test
@@ -900,13 +901,13 @@ class SwarmLifecycleManagerTest {
 
     manager.prepare(mapper.writeValueAsString(plan));
 
-    manager.snapshotQueueStats();
+    manager.snapshotQueueStats().queues();
     assertThat(meterRegistry.find("ph_swarm_queue_depth")
         .tags("queue", queue("qin"), "swarm", TEST_SWARM_ID)
         .gauge()).isNotNull();
 
     manager.remove();
-    assertThat(manager.snapshotQueueStats()).isEmpty();
+    assertThat(manager.snapshotQueueStats().queues()).isEmpty();
 
     assertThat(meterRegistry.find("ph_swarm_queue_depth")
         .tags("queue", queue("qin"), "swarm", TEST_SWARM_ID)
@@ -944,7 +945,7 @@ class SwarmLifecycleManagerTest {
 
     assertThat(initializer.isInitialized()).isFalse();
     assertThat(manager.getWorkloadState()).isEqualTo(WorkloadState.UNKNOWN);
-    assertThat(manager.snapshotQueueStats()).containsOnlyKeys(bound.getFirst());
+    assertThat(manager.snapshotQueueStats().queues()).containsOnlyKeys(bound.getFirst());
     var readiness = new SwarmCommandReadiness(manager, initializer::isInitialized);
     assertThat(readiness.snapshot().acceptsStart()).isFalse();
     verify(amqp, never()).deleteQueue(anyString());
@@ -965,7 +966,7 @@ class SwarmLifecycleManagerTest {
     assertThat(result.targetResources()).anySatisfy(resource ->
         assertThat(resource.id()).isEqualTo(bound.getFirst()));
     verify(amqp).deleteQueue(bound.getFirst());
-    assertThat(manager.snapshotQueueStats()).isEmpty();
+    assertThat(manager.snapshotQueueStats().queues()).isEmpty();
     handler.handle(signal);
     assertThat(store.findResult(TEST_SWARM_ID, "remove-corr")).contains(result);
     verify(amqp).deleteQueue(bound.getFirst());

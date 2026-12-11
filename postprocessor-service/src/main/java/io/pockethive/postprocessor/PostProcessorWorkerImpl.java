@@ -425,6 +425,8 @@ class PostProcessorWorkerImpl implements PocketHiveWorkerFunction {
     private final DistributionSummary hopCount;
     private final Counter errorCounter;
     private final DistributionSummary processorLatency;
+    private static final String COUNTER_EPOCH = java.util.UUID.randomUUID().toString();
+
     private final Counter processorCalls;
     private final Counter processorSuccessCalls;
     private final LongAdder processorTransactionCount = new LongAdder();
@@ -449,6 +451,7 @@ class PostProcessorWorkerImpl implements PocketHiveWorkerFunction {
           .tag("ph_swarm", swarm)
           .register(registry);
       this.hopCount = DistributionSummary.builder("ph_hops")
+          .tag("ph_counter_epoch", COUNTER_EPOCH)
           .tag("ph_role", role)
           .tag("ph_instance", instance)
           .tag("ph_swarm", swarm)

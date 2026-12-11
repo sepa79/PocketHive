@@ -2,16 +2,25 @@
   "uid": "pockethive-journal",
   "title": "PocketHive Journal",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "10s",
   "style": "dark",
-  "tags": ["pockethive", "journal"],
-  "time": { "from": "now-6h", "to": "now" },
+  "tags": [
+    "pockethive",
+    "journal"
+  ],
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
   "annotations": {
     "list": [
       {
         "builtIn": 1,
-        "datasource": "-- Grafana --",
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
         "enable": true,
         "hide": false,
         "iconColor": "rgba(0, 211, 255, 1)",
@@ -19,34 +28,55 @@
         "type": "dashboard"
       },
       {
-        "datasource": "PocketHive Journal (Postgres)",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "P60BB12A89CB6DC1C"
+        },
         "enable": true,
         "hide": false,
         "iconColor": "rgba(255, 120, 10, 1)",
         "name": "Journal WARN/ERROR",
-        "rawQuery": true,
         "type": "tags",
-        "query": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(scope,''),' ',COALESCE(swarm_id,''),' ',COALESCE(kind,''),' ',COALESCE(type,'')) AS text, severity AS tags\nFROM journal_event\nWHERE $__timeFilter(ts)\n  AND severity IN ('WARN','ERROR')\n  AND ('${scope}' = 'ALL' OR scope = '${scope}')\n  AND ('${swarmId}' = '' OR swarm_id = '${swarmId}')\n  AND ('${runId}' = '' OR run_id = '${runId}')\n  AND ('${correlationId}' = '' OR correlation_id = '${correlationId}')\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        "target": {
+          "refId": "Anno",
+          "format": "table",
+          "editorMode": "code",
+          "rawSql": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(scope,''),' ',COALESCE(swarm_id,''),' ',COALESCE(kind,''),' ',COALESCE(type,'')) || CASE WHEN count(*) OVER () > 500 THEN ' · Truncated: latest 500 of ' || (count(*) OVER ())::text ELSE '' END AS text, severity AS tags\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz\n  AND severity IN ('WARN','ERROR')\n  AND (${scope:sqlstring} = 'ALL' OR scope = ${scope:sqlstring})\n  AND (${swarmId:sqlstring} = '' OR swarm_id = ${swarmId:sqlstring})\n  AND (${runId:sqlstring} = '' OR run_id = ${runId:sqlstring})\n  AND (${correlationId:sqlstring} = '' OR correlation_id = ${correlationId:sqlstring})\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        }
       },
       {
-        "datasource": "PocketHive Journal (Postgres)",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "P60BB12A89CB6DC1C"
+        },
         "enable": true,
         "hide": false,
         "iconColor": "rgba(76, 175, 80, 1)",
-        "name": "Swarm lifecycle outcomes",
-        "rawQuery": true,
+        "name": "Swarm lifecycle events",
         "type": "tags",
-        "query": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(scope,''),' ',COALESCE(swarm_id,''),' ',COALESCE(type,''),' ',COALESCE(data->>'status','')) AS text, CONCAT('lifecycle,',severity,',',type) AS tags\nFROM journal_event\nWHERE $__timeFilter(ts)\n  AND kind = 'outcome'\n  AND type IN ('swarm-create','swarm-start','swarm-stop','swarm-remove')\n  AND ('${scope}' = 'ALL' OR scope = '${scope}')\n  AND ('${swarmId}' = '' OR swarm_id = '${swarmId}')\n  AND ('${runId}' = '' OR run_id = '${runId}')\n  AND ('${correlationId}' = '' OR correlation_id = '${correlationId}')\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        "target": {
+          "refId": "Anno",
+          "format": "table",
+          "editorMode": "code",
+          "rawSql": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(scope,''),' ',COALESCE(swarm_id,''),' ',COALESCE(type,''),' ',COALESCE(kind,''),' ',COALESCE(data->>'status','')) || CASE WHEN count(*) OVER () > 500 THEN ' · Truncated: latest 500 of ' || (count(*) OVER ())::text ELSE '' END AS text, CONCAT('lifecycle,',severity,',',type) AS tags\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz\n  AND (kind = 'outcome' OR (scope = 'SWARM' AND kind = 'result'))\n  AND type IN ('swarm-create','swarm-start','swarm-stop','swarm-remove')\n  AND (${scope:sqlstring} = 'ALL' OR scope = ${scope:sqlstring})\n  AND (${swarmId:sqlstring} = '' OR swarm_id = ${swarmId:sqlstring})\n  AND (${runId:sqlstring} = '' OR run_id = ${runId:sqlstring})\n  AND (${correlationId:sqlstring} = '' OR correlation_id = ${correlationId:sqlstring})\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        }
       },
       {
-        "datasource": "PocketHive Journal (Postgres)",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "P60BB12A89CB6DC1C"
+        },
         "enable": true,
         "hide": false,
         "iconColor": "rgba(244, 67, 54, 1)",
         "name": "Journal backpressure",
-        "rawQuery": true,
         "type": "tags",
-        "query": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(scope,''),' ',COALESCE(swarm_id,''),' ',COALESCE(type,'')) AS text, CONCAT('backpressure,',severity,',',type) AS tags\nFROM journal_event\nWHERE $__timeFilter(ts)\n  AND type IN ('journal-backpressure-start','journal-backpressure-stop')\n  AND ('${scope}' = 'ALL' OR scope = '${scope}')\n  AND ('${swarmId}' = '' OR swarm_id = '${swarmId}')\n  AND ('${runId}' = '' OR run_id = '${runId}')\n  AND ('${correlationId}' = '' OR correlation_id = '${correlationId}')\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        "target": {
+          "refId": "Anno",
+          "format": "table",
+          "editorMode": "code",
+          "rawSql": "SELECT extract(epoch from ts) * 1000 AS time, CONCAT(COALESCE(scope,''),' ',COALESCE(swarm_id,''),' ',COALESCE(type,'')) || CASE WHEN count(*) OVER () > 500 THEN ' · Truncated: latest 500 of ' || (count(*) OVER ())::text ELSE '' END AS text, CONCAT('backpressure,',severity,',',type) AS tags\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz\n  AND type IN ('journal-backpressure-start','journal-backpressure-stop')\n  AND (${scope:sqlstring} = 'ALL' OR scope = ${scope:sqlstring})\n  AND (${swarmId:sqlstring} = '' OR swarm_id = ${swarmId:sqlstring})\n  AND (${runId:sqlstring} = '' OR run_id = ${runId:sqlstring})\n  AND (${correlationId:sqlstring} = '' OR correlation_id = ${correlationId:sqlstring})\nORDER BY ts DESC, id DESC\nLIMIT 500"
+        }
       }
     ]
   },
@@ -57,7 +87,11 @@
         "name": "scope",
         "label": "Scope",
         "query": "ALL,SWARM,HIVE",
-        "current": { "text": "ALL", "value": "ALL", "selected": true },
+        "current": {
+          "text": "ALL",
+          "value": "ALL",
+          "selected": true
+        },
         "options": [],
         "hide": 0,
         "includeAll": false,
@@ -67,21 +101,33 @@
         "type": "textbox",
         "name": "swarmId",
         "label": "Swarm ID",
-        "current": { "text": "", "value": "", "selected": true },
+        "current": {
+          "text": "",
+          "value": "",
+          "selected": true
+        },
         "hide": 0
       },
       {
         "type": "textbox",
         "name": "runId",
         "label": "Run ID",
-        "current": { "text": "", "value": "", "selected": true },
+        "current": {
+          "text": "",
+          "value": "",
+          "selected": true
+        },
         "hide": 0
       },
       {
         "type": "textbox",
         "name": "correlationId",
         "label": "Correlation ID",
-        "current": { "text": "", "value": "", "selected": true },
+        "current": {
+          "text": "",
+          "value": "",
+          "selected": true
+        },
         "hide": 0
       }
     ]
@@ -92,14 +138,19 @@
       "title": "Journal events per minute",
       "datasource": "PocketHive Journal (Postgres)",
       "id": 1,
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
       "targets": [
         {
           "refId": "A",
           "format": "time_series",
           "rawQuery": true,
           "datasource": "PocketHive Journal (Postgres)",
-          "rawSql": "SELECT $__timeGroupAlias(ts, '1m'), severity AS metric, COUNT(*) AS value\nFROM journal_event\nWHERE $__timeFilter(ts)\n  AND ('${scope}' = 'ALL' OR scope = '${scope}')\n  AND ('${swarmId}' = '' OR swarm_id = '${swarmId}')\n  AND ('${runId}' = '' OR run_id = '${runId}')\n  AND ('${correlationId}' = '' OR correlation_id = '${correlationId}')\nGROUP BY 1, metric\nORDER BY 1"
+          "rawSql": "SELECT GREATEST(date_trunc('minute', ts, 'UTC'), $__timeFrom()::timestamptz) AS \"time\", severity AS metric, COUNT(*) AS value\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz\n  AND (${scope:sqlstring} = 'ALL' OR scope = ${scope:sqlstring})\n  AND (${swarmId:sqlstring} = '' OR swarm_id = ${swarmId:sqlstring})\n  AND (${runId:sqlstring} = '' OR run_id = ${runId:sqlstring})\n  AND (${correlationId:sqlstring} = '' OR correlation_id = ${correlationId:sqlstring})\nGROUP BY 1, metric\nORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -108,35 +159,78 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 10,
-            "showPoints": "never"
+            "showPoints": "auto"
           }
         },
         "overrides": []
       },
       "options": {
-        "legend": { "displayMode": "table", "placement": "bottom" },
-        "tooltip": { "mode": "single" }
-      }
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "description": "Event counts by UTC calendar minute and severity. A partial first minute starts at the selected time."
     },
     {
       "type": "table",
       "title": "Journal (newest first)",
       "datasource": "PocketHive Journal (Postgres)",
       "id": 2,
-      "gridPos": { "h": 16, "w": 24, "x": 0, "y": 8 },
+      "gridPos": {
+        "h": 16,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
       "targets": [
         {
           "refId": "A",
           "format": "table",
           "rawQuery": true,
           "datasource": "PocketHive Journal (Postgres)",
-          "rawSql": "SELECT\n  ts AS \"time\",\n  id,\n  scope,\n  swarm_id,\n  run_id,\n  severity,\n  direction,\n  kind,\n  type,\n  origin,\n  correlation_id,\n  idempotency_key,\n  routing_key\nFROM journal_event\nWHERE $__timeFilter(ts)\n  AND ('${scope}' = 'ALL' OR scope = '${scope}')\n  AND ('${swarmId}' = '' OR swarm_id = '${swarmId}')\n  AND ('${runId}' = '' OR run_id = '${runId}')\n  AND ('${correlationId}' = '' OR correlation_id = '${correlationId}')\nORDER BY ts DESC, id DESC\nLIMIT 1000"
+          "rawSql": "SELECT\n  ts AS \"time\",\n  CASE WHEN count(*) OVER () > 1000 THEN\n    'Truncated: latest 1000 of ' || (count(*) OVER ())::text\n    ELSE 'Complete: ' || (count(*) OVER ())::text\n  END AS \"Coverage\",\n  id,\n  scope,\n  swarm_id,\n  run_id,\n  severity,\n  direction,\n  kind,\n  type,\n  origin,\n  correlation_id,\n  idempotency_key,\n  routing_key\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz\n  AND (${scope:sqlstring} = 'ALL' OR scope = ${scope:sqlstring})\n  AND (${swarmId:sqlstring} = '' OR swarm_id = ${swarmId:sqlstring})\n  AND (${runId:sqlstring} = '' OR run_id = ${runId:sqlstring})\n  AND (${correlationId:sqlstring} = '' OR correlation_id = ${correlationId:sqlstring})\nORDER BY ts DESC, id DESC\nLIMIT 1000"
         }
       ],
       "options": {
         "showHeader": true,
         "sortBy": [
-          { "displayName": "time", "desc": true }
+          {
+            "displayName": "time",
+            "desc": true
+          }
+        ]
+      },
+      "description": "Shows the latest 1,000 matching events and reports the total. Narrow the time, run or correlation filters to inspect earlier events.",
+      "fieldConfig": {
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 220
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Coverage"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 250
+              }
+            ]
+          }
         ]
       }
     }

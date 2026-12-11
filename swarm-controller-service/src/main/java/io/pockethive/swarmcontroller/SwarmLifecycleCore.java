@@ -1,10 +1,10 @@
 package io.pockethive.swarmcontroller;
 
-import io.pockethive.manager.runtime.QueueStats;
 import io.pockethive.swarm.model.TrafficPolicy;
 import io.pockethive.swarm.model.lifecycle.RemoveResource;
 import io.pockethive.swarm.model.lifecycle.Target;
 import io.pockethive.swarm.model.lifecycle.WorkloadState;
+import io.pockethive.swarmcontroller.runtime.SwarmQueueSnapshot;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -49,7 +49,7 @@ public interface SwarmLifecycleCore {
 
   List<Target> expectedWorkers();
 
-  Map<String, QueueStats> snapshotQueueStats();
+  SwarmQueueSnapshot snapshotQueueStats();
 
   Map<String, Object> workBindingsSnapshot();
 

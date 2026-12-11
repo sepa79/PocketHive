@@ -1,0 +1,477 @@
+{
+  "uid": "ph-test-run-overview",
+  "title": "PocketHive Test Run Overview",
+  "schemaVersion": 39,
+  "version": 4,
+  "editable": true,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "tags": [
+    "pockethive",
+    "test-run"
+  ],
+  "links": [
+    {
+      "asDropdown": false,
+      "title": "Outcome health",
+      "type": "link",
+      "url": "/grafana/d/ph-tx-outcomes-ch-v2?from=${__from}&to=${__to}&var-swarm=${swarm:percentencode}&${callId:queryparam}&timezone=${__timezone:percentencode}",
+      "targetBlank": false
+    },
+    {
+      "asDropdown": false,
+      "title": "Run journal",
+      "type": "link",
+      "url": "/grafana/d/pockethive-journal?from=${__from}&to=${__to}&var-scope=SWARM&var-swarmId=${swarm:percentencode}&var-runId=${runId:percentencode}&timezone=${__timezone:percentencode}",
+      "targetBlank": false
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": false,
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "journalSwarms",
+        "label": "Journal swarm keys",
+        "hide": 2,
+        "skipUrlSync": true,
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "P60BB12A89CB6DC1C"
+        },
+        "definition": "SELECT DISTINCT encode(convert_to(swarm_id, 'UTF8'), 'hex') AS swarm_key\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz AND scope = 'SWARM' AND swarm_id <> ''\nUNION ALL SELECT '-'",
+        "query": "SELECT DISTINCT encode(convert_to(swarm_id, 'UTF8'), 'hex') AS swarm_key\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz AND scope = 'SWARM' AND swarm_id <> ''\nUNION ALL SELECT '-'",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "options": [],
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "query",
+        "name": "swarm",
+        "label": "Swarm",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT swarmId FROM (\n  SELECT swarmId FROM ph_metrics_samples\n  WHERE eventTime < $__toTime_ms\n    AND (eventTime >= $__fromTime_ms OR\n      (eventTime >= $__toTime_ms - INTERVAL 1 DAY AND metricName = 'ph_swarm_queue_observation'\n        AND role = 'swarm-controller' AND statistic = 'VALUE'))\n  GROUP BY swarmId\n  UNION ALL\n  SELECT swarmId FROM ph_tx_outcome_v2 WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  GROUP BY swarmId\n  UNION ALL\n  SELECT unhex(arrayJoin(arrayFilter(key -> key != '-', CAST([${journalSwarms:sqlstring}], 'Array(String)')))) AS swarmId\n)\nWHERE swarmId != ''\nGROUP BY swarmId\nORDER BY swarmId",
+        "query": "SELECT swarmId FROM (\n  SELECT swarmId FROM ph_metrics_samples\n  WHERE eventTime < $__toTime_ms\n    AND (eventTime >= $__fromTime_ms OR\n      (eventTime >= $__toTime_ms - INTERVAL 1 DAY AND metricName = 'ph_swarm_queue_observation'\n        AND role = 'swarm-controller' AND statistic = 'VALUE'))\n  GROUP BY swarmId\n  UNION ALL\n  SELECT swarmId FROM ph_tx_outcome_v2 WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  GROUP BY swarmId\n  UNION ALL\n  SELECT unhex(arrayJoin(arrayFilter(key -> key != '-', CAST([${journalSwarms:sqlstring}], 'Array(String)')))) AS swarmId\n)\nWHERE swarmId != ''\nGROUP BY swarmId\nORDER BY swarmId",
+        "refresh": 2,
+        "options": [],
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "description": "Swarms with in-window outcomes, samples, or journal activity, plus queues observed within the 24 hours before the selected end."
+      },
+      {
+        "type": "query",
+        "name": "callId",
+        "label": "Operation (outcomes)",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "definition": "SELECT DISTINCT\n  hex(concat(':', outcome.callId)) AS __value,\n  multiIf(empty(outcome.callId), '(missing)', outcome.callId = '(missing)' OR startsWith(outcome.callId, '\"'), toJSONString(outcome.callId), outcome.callId) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND swarmId = ${swarm:sqlstring}\nORDER BY __text, __value",
+        "query": "SELECT DISTINCT\n  hex(concat(':', outcome.callId)) AS __value,\n  multiIf(empty(outcome.callId), '(missing)', outcome.callId = '(missing)' OR startsWith(outcome.callId, '\"'), toJSONString(outcome.callId), outcome.callId) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND swarmId = ${swarm:sqlstring}\nORDER BY __text, __value",
+        "refresh": 2,
+        "options": [],
+        "includeAll": true,
+        "multi": true,
+        "sort": 0,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "allowCustomValue": false
+      },
+      {
+        "type": "textbox",
+        "name": "runId",
+        "label": "Run ID (queues and journal)",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "options": []
+      },
+      {
+        "type": "textbox",
+        "name": "targetRps",
+        "label": "Planned target (RPS)",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Run scope",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 16,
+        "h": 4
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Select one swarm and the exact run or phase window. Run ID filters queue and journal records. Outcome rows carry only swarm, operation and timestamp, so use a non-overlapping window for them. The optional target comes from the test plan. Admission and drain require separate evidence."
+      }
+    },
+    {
+      "id": 2,
+      "title": "Planned target rate",
+      "description": "Rate entered for the selected test phase.",
+      "type": "stat",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "WITH toFloat64OrNull(${targetRps:sqlstring}) AS target_rate\nSELECT if(isFinite(target_rate) AND target_rate >= 0, target_rate, NULL) AS `Planned target`",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Recorded completion and approval rates",
+      "description": "Rates use the portion of each bucket within the selected time window. Missing outcome records leave a gap.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "WITH\n  greatest(toInt64($__interval_s), 1) AS bucket_seconds,\n  recorded AS (\n    SELECT toStartOfInterval(eventTime, toIntervalSecond(bucket_seconds)) AS time,\n      count() AS completions,\n      countIf(processorStatus != -1 AND processorSuccess = 1 AND businessSuccess = 1) AS approvals\n    FROM ph_tx_outcome_v2 AS outcome\n    WHERE eventTime >= $__fromTime_ms\n  AND eventTime < $__toTime_ms\n  AND swarmId = ${swarm:sqlstring}\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n    GROUP BY time\n  )\nSELECT\n  greatest(time, $__fromTime_ms) AS time,\n  completions / nullIf(bucket_span, 0) AS `Recorded completions/s`,\n  approvals / nullIf(bucket_span, 0) AS `Recorded approvals/s`\nFROM (\n  SELECT time, completions, approvals,\n    dateDiff('millisecond', greatest(time, $__fromTime_ms),\n      least(time + toIntervalSecond(bucket_seconds), $__toTime_ms)) / 1000.0 AS bucket_span\n  FROM recorded\n)\nORDER BY time",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 2
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "spanNulls": false,
+            "lineWidth": 2,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Operation coverage summary",
+      "description": "Matching operations within the selected swarm, window, and operation filters. Truncated means the table below shows only the highest-volume operations.",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT\n  matching AS `Matching operations`,\n  least(matching, 200) AS `Displayed operations`,\n  multiIf(matching > 200, 'Truncated', matching = 0, 'No matching outcomes', 'Complete') AS Status\nFROM (\n  SELECT uniqExact(outcome.callId) AS matching\n  FROM ph_tx_outcome_v2 AS outcome\n  WHERE eventTime >= $__fromTime_ms\n  AND eventTime < $__toTime_ms\n  AND swarmId = ${swarm:sqlstring}\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n)",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Truncated": {
+                        "color": "orange",
+                        "index": 0,
+                        "text": "Truncated"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "title": "Outcome coverage by operation",
+      "description": "Counts are recorded rows. Repeated non-empty trace IDs within an operation are a reconciliation clue. Journal events and outcome rows have different identity fields. Shows up to 200 matching operations, ordered by recorded row count.",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT\n  multiIf(empty(outcome.callId), '(missing)', outcome.callId = '(missing)' OR startsWith(outcome.callId, '\"'), toJSONString(outcome.callId), outcome.callId) AS Operation,\n  count() AS `Outcome rows`,\n  countIf(processorStatus != -1 AND processorSuccess = 1 AND businessSuccess = 1) AS `Approval rows`,\n  countIf(traceId = '') AS `Rows without a trace`,\n  countIf(traceId != '') - uniqExactIf(traceId, traceId != '') AS `Repeated trace IDs`,\n  max(eventTime) AS `Last outcome (UTC)`\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms\n  AND eventTime < $__toTime_ms\n  AND swarmId = ${swarm:sqlstring}\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\nGROUP BY Operation\nORDER BY `Outcome rows` DESC, Operation\nLIMIT 200",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Queue depth and freshness",
+      "description": "Broker observations older than 60 seconds are stale. A broker-confirmed missing queue is shown separately from an observed empty queue. Latest depth is shown only for fresh, coherent observations. Peak depth is the highest coherent, observed depth in the selected range. Transport depth alone cannot establish drain.",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "WITH\n  $__fromTime_ms AS range_start,\n  $__toTime_ms AS range_end,\n  ${runId:sqlstring} AS selected_run,\n  observations AS (\n    SELECT runId, labels['queue'] AS queue, eventTime AS observed_at,\n      countIf(metricName = 'ph_swarm_queue_observation') AS observations,\n      uniqExactIf(tuple(labels['status'], value), metricName = 'ph_swarm_queue_observation') > 1 AS conflict,\n      anyIf(labels['status'], metricName = 'ph_swarm_queue_observation') AS status,\n      maxIf(value, metricName = 'ph_swarm_queue_observation' AND labels['status'] = 'observed') AS depth,\n      uniqExactIf(value, metricName = 'ph_swarm_queue_observation_oldest_age_seconds') AS oldest_values,\n      maxIf(value, metricName = 'ph_swarm_queue_observation_oldest_age_seconds') AS oldest\n    FROM ph_metrics_samples\n    WHERE eventTime >= least(range_start, range_end - INTERVAL 1 DAY)\n      AND eventTime < range_end AND swarmId = ${swarm:sqlstring}\n      AND role = 'swarm-controller' AND statistic = 'VALUE' AND labels['queue'] != ''\n      AND metricName IN ('ph_swarm_queue_observation', 'ph_swarm_queue_observation_oldest_age_seconds')\n    GROUP BY runId, queue, eventTime\n    HAVING observations > 0\n  ),\n  queue_series AS (\n    SELECT runId, queue,\n      countIf(observed_at >= range_start) AS samples,\n      argMax(tuple(observed_at, conflict, status, depth, oldest_values, oldest), observed_at) AS latest,\n      countIf(observed_at >= range_start AND NOT conflict AND status = 'observed' AND isFinite(depth) AND depth >= 0) AS valid_depths,\n      maxIf(depth, observed_at >= range_start AND NOT conflict AND status = 'observed' AND isFinite(depth) AND depth >= 0) AS peak_depth\n    FROM observations\n    GROUP BY runId, queue\n  ),\n  selected AS (\n    SELECT *, dateDiff('millisecond', latest.1, range_end) / 1000.0 AS age,\n      multiIf(samples = 0, 'No samples', latest.2, 'Conflicting samples', age > 60, 'Stale',\n        latest.3 = 'missing', 'Queue missing',\n        latest.3 != 'observed' OR NOT isFinite(latest.4) OR latest.4 < 0, 'Unavailable',\n        latest.4 = 0, 'Empty', 'Backlog') AS state\n    FROM queue_series\n    WHERE selected_run = '' OR runId = selected_run\n  )\nSELECT *\nFROM (\n  SELECT runId AS `Run ID`, queue AS Queue, state AS State,\n    if(state IN ('Empty', 'Backlog'), latest.4, NULL) AS `Latest depth`,\n    if(valid_depths > 0, peak_depth, NULL) AS `Peak depth`,\n    if(samples > 0, age, NULL) AS `Sample age (s)`,\n    if(state = 'Backlog' AND latest.5 = 1 AND latest.6 >= 0, latest.6, NULL) AS `Oldest message (s)`\n  FROM selected\n  UNION ALL\n  SELECT selected_run, '',\n    if(selected_run != '' AND EXISTS (SELECT 1 FROM queue_series), 'No matching queue run', 'No samples'),\n    NULL, NULL, NULL, NULL\n  WHERE NOT EXISTS (SELECT 1 FROM selected)\n)\nORDER BY `Run ID`, Queue",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Backlog": {
+                        "text": "Backlog",
+                        "color": "orange"
+                      },
+                      "Empty": {
+                        "text": "Empty",
+                        "color": "green"
+                      },
+                      "Stale": {
+                        "text": "Stale",
+                        "color": "purple"
+                      },
+                      "No samples": {
+                        "text": "No samples",
+                        "color": "gray"
+                      },
+                      "Conflicting samples": {
+                        "text": "Conflicting samples",
+                        "color": "orange"
+                      },
+                      "No matching queue run": {
+                        "text": "No matching queue run",
+                        "color": "gray"
+                      },
+                      "Queue missing": {
+                        "text": "Queue missing",
+                        "color": "orange"
+                      },
+                      "Unavailable": {
+                        "text": "Unavailable",
+                        "color": "gray"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sample age (s)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 3
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "title": "Run events and journal warnings",
+      "description": "Swarm creation, start, stop, removal, configuration updates, and warnings/errors. Coverage reports how many entries match the selected swarm, run, and time window. Use Run journal for all event types.",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": "PocketHive Journal (Postgres)",
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT ts AS \"Time\",\n  CASE WHEN count(*) OVER () > 200 THEN\n    'Truncated: latest 200 of ' || (count(*) OVER ())::text\n    ELSE 'Complete: ' || (count(*) OVER ())::text\n  END AS \"Coverage\",\n  run_id AS \"Run ID\", severity AS \"Severity\",\n  kind AS \"Kind\", type AS \"Event\", correlation_id AS \"Correlation ID\"\nFROM journal_event\nWHERE ts >= $__timeFrom()::timestamptz AND ts < $__timeTo()::timestamptz\n  AND scope = 'SWARM'\n  AND swarm_id = ${swarm:sqlstring}\n  AND (${runId:sqlstring} = '' OR run_id = ${runId:sqlstring})\n  AND (severity IN ('WARN', 'ERROR')\n    OR (kind IN ('outcome', 'result') AND type IN ('swarm-create', 'swarm-start', 'swarm-stop', 'swarm-remove', 'config-update')))\nORDER BY ts DESC, id DESC\nLIMIT 200",
+          "datasource": "PocketHive Journal (Postgres)",
+          "rawQuery": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 220
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Coverage"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 245
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -2537,7 +2537,18 @@ The active BufferGuardCoordinator continues to use manager-sdk guard implementat
 
 SwarmControllerControlPlaneConfiguration wires controller collaborators; SwarmSignalListener dispatches to the named lifecycle/config/remove/observation handlers; SwarmLifecycleManager composes infrastructure and delegates local lifecycle to SwarmRuntimeCore.
 
-SwarmRuntimeCore owns local runtime state; SwarmLifecycleCommandHandler, SwarmConfigUpdateHandler and SwarmRemoveCommandHandler own their command workflows. QueueStatsPort reads observations; SwarmQueueMetrics is only a Micrometer projection.
+SwarmRuntimeCore owns local runtime state; SwarmLifecycleCommandHandler, SwarmConfigUpdateHandler and SwarmRemoveCommandHandler own their command workflows.
+
+SwarmQueueStatsCollector owns the Controller queue snapshot. Full status and
+dashboard publication request the same immutable snapshot through the lifecycle.
+The collector reuses it for the configured Controller metrics interval while the
+resolved topology is unchanged. The timestamp is the start of the broker probe.
+The lifecycle serializes snapshot requests with Work topology declaration and
+removal. QueueStatsPort reads individual broker observations. SwarmQueueMetrics
+projects legacy gauges: a confirmed missing queue keeps zero depth and consumers,
+a failed probe leaves the last legacy readings in place, and topology removal
+clears the gauges. SwarmDashboardMetrics publishes the snapshot's explicit
+queue statuses and projects the lifecycle's expected postprocessor roster.
 
 SwarmControllerStartupInitializer verifies the artifact before applying its plans.
 If applying a verified plan fails, it records failure through the lifecycle owner
@@ -3954,6 +3965,10 @@ its existing diagnostic prefix and truncation marker.
 `ClickHouseMetricsSink` retains metrics projection, label validation, bounded queue,
 flush timing and requeue policy. `ClickHouseTxOutcomeSink` retains transaction
 serialization, its own bounded queue/flush policy and best-effort shutdown flush.
+It flushes idle batches on the configured interval using the same serialized
+flush as the write path. Pending rows, including in-flight rows, remain in the
+bounded queue until ClickHouse acknowledges their batch. The timer stops before
+the final best-effort shutdown flush.
 The transaction sink starts its flush clock at zero; metrics starts at construction.
 Transaction batch/interval/capacity clamps remain local existing behavior; metrics
 properties retain their validation. Neither policy is silently unified.

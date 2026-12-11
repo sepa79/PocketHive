@@ -192,7 +192,7 @@ public final class BufferGuardController implements Guard {
 
   private DepthWrapper fetchQueueDepth(String queueName) {
     QueueStats stats = queues.getQueueStats(queueName);
-    if (stats == null) {
+    if (stats == null || !stats.observed()) {
       return DepthWrapper.missing();
     }
     return DepthWrapper.present(stats.depth());

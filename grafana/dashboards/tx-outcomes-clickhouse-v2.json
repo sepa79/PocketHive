@@ -84,7 +84,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time, quantileTDigest(0.95)(processorDurationMs) AS value FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId)) AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey)) AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey))) GROUP BY time ORDER BY time",
+          "rawSql": "SELECT greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time, quantileTDigest(0.95)(processorDurationMs) AS value FROM ph_tx_outcome_v2 AS outcome WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode) GROUP BY time ORDER BY time",
           "refId": "A"
         }
       ],
@@ -96,7 +96,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Shows the percentage of filtered transactions in the selected time range whose processor duration is at least 2000 ms. Unlike the latest stat cards, this panel calculates one value over the full selected window.",
+      "description": "Shows the percentage of filtered transactions in the selected time range whose processor duration is greater than 2000 ms. Unlike the latest stat cards, this panel calculates one value over the full selected window.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -158,7 +158,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT now() AS time, avg(if(processorDurationMs >= 2000, 1, 0)) * 100 AS value FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId)) AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey)) AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))",
+          "rawSql": "SELECT now() AS time, avg(if(processorDurationMs > 2000, 1, 0)) * 100 AS value FROM ph_tx_outcome_v2 AS outcome WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)",
           "refId": "A"
         }
       ],
@@ -170,13 +170,31 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Shows completed transactions per second in the last full, aligned 10-second bucket before the selected end time. The selected range must include that bucket.",
+      "description": "Outcome rows per second in the last complete, aligned 10-second bucket. For a single swarm and all operations and codes, 0 TPS (measured) requires a stable Controller roster and unchanged postprocessor hop counts bracketing the bucket, with no conflicting counters. Awaiting telemetry means closing evidence is still within its 30-second coverage limit. The selected range end is the evidence cutoff.",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0 TPS (measured)": {
+                  "text": "0 TPS (measured)",
+                  "color": "blue"
+                },
+                "Awaiting telemetry": {
+                  "text": "Awaiting telemetry",
+                  "color": "orange"
+                },
+                "No data": {
+                  "text": "No data",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -186,7 +204,7 @@
               }
             ]
           },
-          "unit": "ops"
+          "noValue": "No data"
         },
         "overrides": []
       },
@@ -207,14 +225,14 @@
           "calcs": [
             "lastNotNull"
           ],
-          "fields": "",
+          "fields": "/^TPS$/",
           "values": false
         },
         "showPercentChange": false,
         "text": {
           "percentSize": 28,
           "titleSize": 16,
-          "valueSize": 64
+          "valueSize": 29
         },
         "textMode": "auto",
         "wideLayout": true
@@ -225,7 +243,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "WITH toStartOfInterval($__toTime, INTERVAL 10 SECOND) AS bucket_end,\n     bucket_end - INTERVAL 10 SECOND AS bucket_start\nSELECT bucket_start AS time,\n       if(bucket_start >= $__fromTime_ms, count() / 10.0, NULL) AS txns\nFROM ph_tx_outcome_v2\nWHERE eventTime >= bucket_start\n  AND eventTime < bucket_end\n  AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n  AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n  AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))",
+          "rawSql": "WITH\n  toDateTime64(toStartOfInterval($__toTime, INTERVAL 10 SECOND), 3, 'UTC') AS bucket_end,\n  bucket_end - INTERVAL 10 SECOND AS bucket_start,\n  30000 AS max_gap_ms,\n  ($__conditionalAll(length([${swarm:sqlstring}]) = 1, $swarm))\n    AND NOT ($__conditionalAll(0 = 1, $swarm))\n    AND ($__conditionalAll(0 = 1, $callId))\n    AND ($__conditionalAll(0 = 1, $businessCode)) AS zero_scope,\n  outcome_count AS (\n    SELECT count() AS records\n    FROM ph_tx_outcome_v2 AS outcome\n    WHERE eventTime >= bucket_start AND eventTime < bucket_end\n      AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n      AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n      AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n  ),\n  telemetry AS (\n    SELECT runId, instance, eventTime, metricName,\n      mapFilter((name, value) -> name != 'ph_observed_through_ms', labels) AS series_labels,\n      if(metricName = 'ph_processor_calls_total', toUnixTimestamp64Milli(eventTime),\n        toInt64OrZero(labels['ph_observed_through_ms'])) AS sampled_through_ms,\n      value\n    FROM ph_metrics_samples\n    WHERE eventTime >= bucket_start - toIntervalMillisecond(max_gap_ms)\n      AND eventTime <= $__toTime_ms\n      AND sampled_through_ms BETWEEN toUnixTimestamp64Milli(eventTime) AND toUnixTimestamp64Milli($__toTime_ms)\n      AND zero_scope\n      AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n      AND (\n        (metricName = 'ph_swarm_postprocessor_roster' AND role = 'swarm-controller' AND statistic = 'VALUE')\n        OR (role = 'postprocessor' AND statistic = 'COUNT' AND metricName IN ('ph_hops', 'ph_processor_calls_total'))\n      )\n  ),\n  roster_samples AS (\n    SELECT runId, eventTime, sampled_through_ms,\n      tuple(instance, epoch, state,\n        arraySort(groupUniqArrayIf(member, notEmpty(member))), value,\n        countIf(empty(member)) > 0) AS roster\n    FROM (\n      SELECT runId, eventTime, sampled_through_ms, instance, value,\n        series_labels['epoch'] AS epoch, series_labels['state'] AS state, series_labels['member'] AS member\n      FROM telemetry\n      WHERE metricName = 'ph_swarm_postprocessor_roster'\n    )\n    GROUP BY runId, eventTime, sampled_through_ms, instance, epoch, state, value\n  ),\n  roster_bounds AS (\n    SELECT runId,\n      maxIf(eventTime, sampled_through_ms <= toUnixTimestamp64Milli(bucket_start)) AS roster_start,\n      argMaxIf(roster, eventTime, sampled_through_ms <= toUnixTimestamp64Milli(bucket_start)) AS starting_roster,\n      minIf(eventTime, eventTime >= bucket_end) AS roster_end,\n      countIf(eventTime >= bucket_end) AS closing_samples\n    FROM roster_samples\n    GROUP BY runId\n    HAVING roster_start > toDateTime64(0, 3) AND starting_roster.3 = 'running'\n  ),\n  roster_evidence AS (\n    SELECT b.runId AS runId,\n      b.starting_roster.4 AS instances,\n      b.closing_samples > 0 AS has_close,\n      b.starting_roster.6 AND b.starting_roster.5 = length(instances) AND length(instances) > 0\n        AND notEmpty(b.starting_roster.1) AND notEmpty(b.starting_roster.2)\n        AND notEmpty(b.runId)\n        AND dateDiff('millisecond', b.roster_start, if(has_close, b.roster_end, $__toTime_ms)) <= max_gap_ms\n        AND countIf(s.roster != b.starting_roster) = 0 AS coherent\n    FROM roster_bounds AS b\n    INNER JOIN roster_samples AS s\n      ON s.runId = b.runId\n    WHERE s.eventTime BETWEEN b.roster_start AND if(b.closing_samples > 0, b.roster_end, $__toTime_ms)\n    GROUP BY b.runId, b.starting_roster, b.roster_start, b.roster_end, b.closing_samples\n  ),\n  counter_samples AS (\n    SELECT runId, instance, metricName, series_labels, eventTime,\n      max(sampled_through_ms) AS sampled_through_ms, min(value) AS counter_value,\n      min(value) = max(value) AND countIf(NOT isFinite(value) OR value < 0) = 0 AS coherent\n    FROM telemetry\n    WHERE metricName != 'ph_swarm_postprocessor_roster'\n    GROUP BY runId, instance, metricName, series_labels, eventTime\n  ),\n  brackets AS (\n    SELECT runId, instance, metricName, series_labels,\n      argMaxIf(tuple(eventTime, counter_value, coherent), eventTime, sampled_through_ms <= toUnixTimestamp64Milli(bucket_start)) AS before_bucket,\n      argMinIf(tuple(eventTime, counter_value, coherent), eventTime, eventTime >= bucket_end) AS after_bucket,\n      countIf(eventTime >= bucket_end) AS closing_samples,\n      countIf(sampled_through_ms > toUnixTimestamp64Milli(bucket_start) AND eventTime < bucket_end) AS inside_count,\n      countIf(sampled_through_ms > toUnixTimestamp64Milli(bucket_start) AND eventTime < bucket_end AND NOT coherent) AS inside_conflicts,\n      minIf(counter_value, sampled_through_ms > toUnixTimestamp64Milli(bucket_start) AND eventTime < bucket_end) AS inside_min,\n      maxIf(counter_value, sampled_through_ms > toUnixTimestamp64Milli(bucket_start) AND eventTime < bucket_end) AS inside_max\n    FROM counter_samples\n    GROUP BY runId, instance, metricName, series_labels\n  ),\n  counter_evidence AS (\n    SELECT *,\n      before_bucket.3 AND inside_conflicts = 0\n        AND (inside_count = 0 OR (inside_min = before_bucket.2 AND inside_max = before_bucket.2))\n        AND dateDiff('millisecond', before_bucket.1, if(closing_samples > 0, after_bucket.1, $__toTime_ms))\n             BETWEEN 1 AND max_gap_ms\n        AND (closing_samples = 0 OR (after_bucket.3 AND after_bucket.2 = before_bucket.2)) AS stable,\n      inside_conflicts > 0\n        OR (inside_count > 0 AND (inside_min != inside_max\n              OR if(before_bucket.3, inside_min != before_bucket.2, inside_max > 0)))\n        OR (closing_samples > 0 AND (NOT after_bucket.3\n              OR if(before_bucket.3, after_bucket.2 != before_bucket.2, after_bucket.2 > 0))) AS contradictory\n    FROM brackets\n  ),\n  expected AS (\n    SELECT runId, arrayJoin(instances) AS instance\n    FROM roster_evidence\n    WHERE coherent\n  ),\n  expected_evidence AS (\n    SELECT count() AS workers,\n      countIf(all_stable) AS supported_workers,\n      countIf(all_closed) AS closed_workers\n    FROM (\n      SELECT e.runId, e.instance,\n        countIf(c.stable AND notEmpty(c.series_labels['ph_counter_epoch'])) = 1\n          AND countIf(notEmpty(c.metricName) AND (c.inside_count > 0 OR c.closing_samples > 0 OR c.stable)) = 1 AS all_stable,\n        countIf(c.stable AND notEmpty(c.series_labels['ph_counter_epoch']) AND c.closing_samples > 0) = 1 AS all_closed\n      FROM expected AS e\n      LEFT JOIN counter_evidence AS c\n        ON e.runId = c.runId AND e.instance = c.instance AND c.metricName = 'ph_hops'\n      GROUP BY e.runId, e.instance\n    )\n  ),\n  health AS (\n    SELECT count() AS running_rosters, countIf(coherent) AS usable_rosters,\n      countIf(coherent AND has_close) AS closed_rosters\n    FROM roster_evidence\n  ),\n  roster_overlap AS (\n    SELECT uniqExact(runId) AS observed_runs\n    FROM (\n      SELECT runId FROM roster_evidence WHERE coherent\n      UNION ALL\n      SELECT runId FROM roster_samples WHERE eventTime >= bucket_start AND eventTime < bucket_end\n    )\n  ),\n  contradiction AS (SELECT countIf(contradictory) AS contradictions FROM counter_evidence),\n  result AS (\n    SELECT bucket_start >= $__fromTime_ms AS complete, records,\n      running_rosters = 1 AND usable_rosters = 1 AND observed_runs = 1 AND contradictions = 0\n        AND workers > 0 AND workers = supported_workers AS supported,\n      closed_rosters = 1 AND workers = closed_workers AS closed\n    FROM outcome_count CROSS JOIN expected_evidence CROSS JOIN health CROSS JOIN roster_overlap CROSS JOIN contradiction\n  )\nSELECT bucket_start AS time,\n  multiIf(NOT complete, NULL, records > 0, records / 10.0, supported AND closed, 0.0, NULL) AS txns,\n  multiIf(NOT complete, 'No data', records > 0, concat(toString(records / 10.0), ' TPS'),\n          supported AND closed, '0 TPS (measured)', supported, 'Awaiting telemetry', 'No data') AS TPS\nFROM result",
           "refId": "A"
         }
       ],
@@ -237,7 +255,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Shows the share of transactions in each Grafana time bucket split into ok, over-2000-ms breaches, and technical failures by processorStatus code. Statuses 200, 201, 422, and -1 are treated as accepted for this panel. All technical failure status codes are shown individually and are not grouped into a top-3 or other bucket. Green means ok, amber means over 2000 ms, and red shades indicate technical failures.",
+      "description": "Counts of recorded terminal outcomes over the selected time window and filters. Unknown results and approvals above 2,000 ms remain separate.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -251,7 +269,7 @@
             }
           },
           "mappings": [],
-          "unit": "percent"
+          "unit": "none"
         },
         "overrides": [
           {
@@ -272,7 +290,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "breach-over-2000ms"
+              "options": "approved-over-2000ms"
             },
             "properties": [
               {
@@ -287,13 +305,58 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "ok"
+              "options": "approved"
             },
             "properties": [
               {
                 "id": "color",
                 "value": {
                   "fixedColor": "#73BF69",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "business-decline"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#F2495C",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unknown-processor-status"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#8E8E8E",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unknown-business-outcome"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#B6B6B6",
                   "mode": "fixed"
                 }
               }
@@ -312,7 +375,10 @@
         "legend": {
           "displayMode": "table",
           "placement": "right",
-          "showLegend": true
+          "showLegend": true,
+          "values": [
+            "value"
+          ]
         },
         "pieType": "pie",
         "reduceOptions": {
@@ -335,11 +401,11 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n  multiIf(\n    processorStatus NOT IN (200, 201, 422, -1), concat('technical-failure | status ', toString(processorStatus)),\n    processorDurationMs >= 2000, 'breach-over-2000ms',\n    'ok'\n  ) AS series,\n  count() AS events\nFROM ph_tx_outcome_v2\nWHERE $__timeFilter(eventTime)\n  AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n  AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n  AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\nGROUP BY time, series\nORDER BY time, series",
+          "rawSql": "SELECT\n  $__fromTime_ms AS time,\n  multiIf(\n    processorStatus = -1, 'unknown-processor-status',\n    processorSuccess = 0, concat('technical-failure | status ', toString(processorStatus)),\n    businessSuccess = 1 AND processorDurationMs > 2000, 'approved-over-2000ms',\n    businessSuccess = 1, 'approved',\n    businessCode = '', 'unknown-business-outcome',\n    'business-decline'\n  ) AS series,\n  count() AS events\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n \n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\nGROUP BY series\nORDER BY events DESC, series",
           "refId": "A"
         }
       ],
-      "title": "Transaction Health Over Time",
+      "title": "Transaction Health (Selected Window)",
       "transformations": [
         {
           "id": "prepareTimeSeries",
@@ -355,7 +421,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Shows the overall share of filtered transactions in the selected time range that were technical failures. A transaction counts as a technical failure when processorStatus is not 200, 201, 422, or -1. This is easier to read than a peak bucket metric because it does not depend on Grafana bucket size.",
+      "description": "Share of recorded outcomes with a known processor status whose processor reported failure. Unknown processor statuses are excluded from this rate and shown in Transaction Health.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -419,7 +485,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT now() AS time, countIf(processorStatus NOT IN (200, 201, 422, -1)) * 100.0 / count() AS technical_failure_rate_pct FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId)) AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey)) AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))",
+          "rawSql": "SELECT $__toTime_ms AS time, countIf(processorStatus != -1 AND processorSuccess = 0) * 100.0 / nullIf(countIf(processorStatus != -1), 0) AS technical_failure_rate_pct FROM ph_tx_outcome_v2 AS outcome WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)",
           "refId": "A"
         }
       ],
@@ -431,7 +497,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Shows the highest transactions-per-second rate seen in any fixed 10-second bucket within the selected time range. This is useful for comparing peak load across test runs without depending on Grafana's adaptive bucket size.",
+      "description": "Highest recorded throughput across complete, fixed 10-second buckets inside the selected window. An interval without a complete bucket containing outcomes shows no data.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -447,7 +513,8 @@
               }
             ]
           },
-          "unit": "ops"
+          "unit": "ops",
+          "noValue": "No data"
         },
         "overrides": []
       },
@@ -485,7 +552,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT now() AS time, max(txns_per_sec) AS value FROM (SELECT toStartOfInterval(eventTime, INTERVAL 10 SECOND) AS bucket_time, count() / 10.0 AS txns_per_sec FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId)) AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey)) AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey))) GROUP BY bucket_time)",
+          "rawSql": "SELECT $__toTime_ms AS time, maxOrNull(txns_per_sec) AS value\nFROM (\n  SELECT toStartOfInterval(eventTime, INTERVAL 10 SECOND) AS bucket_time,\n    count() / 10.0 AS txns_per_sec\n  FROM ph_tx_outcome_v2 AS outcome\n  WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n    AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n    AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n    AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n  GROUP BY bucket_time\n  HAVING bucket_time >= $__fromTime_ms\n    AND bucket_time + INTERVAL 10 SECOND <= $__toTime_ms\n)",
           "refId": "A"
         }
       ],
@@ -497,7 +564,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Shows the maximum processor latency in each Grafana time bucket across all returned group series. The visible legend label is built from callId and businessCode, and each point is the maximum processorDurationMs returned for that displayed series in that bucket.",
+      "description": "Maximum processor latency per Grafana time bucket, grouped by operation, business code, and swarm.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -526,7 +593,7 @@
             "scaleDistribution": {
               "type": "linear"
             },
-            "showPoints": "never",
+            "showPoints": "auto",
             "showValues": false,
             "spanNulls": true,
             "stacking": {
@@ -564,10 +631,9 @@
       "options": {
         "legend": {
           "calcs": [],
-          "displayMode": "table",
-          "placement": "right",
-          "showLegend": true,
-          "width": 200
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
         },
         "timezone": [
           "utc"
@@ -586,7 +652,7 @@
           "meta": {},
           "pluginVersion": "4.13.0",
           "queryType": "logs",
-          "rawSql": "SELECT\n  toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n  concat(\n    swarmId,\n    ' | ',\n    if(callIdKey = '', 'unknown', callIdKey),\n    ' | ',\n    if(businessCodeKey = '', 'n/a', businessCodeKey)\n  ) AS series,\n  max(processorDurationMs) AS value\nFROM ph_tx_outcome_v2\nWHERE $__timeFilter(eventTime)\n  AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n  AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n  AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\nGROUP BY time, swarmId, callIdKey, businessCodeKey\nORDER BY time, series",
+          "rawSql": "SELECT\n  greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time,\n  concat(\n    if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)),\n    ' | ',\n    if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode)),\n    ' | ',\n    toJSONString(swarmId)\n  ) AS series,\n  max(processorDurationMs) AS value\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n \n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\nGROUP BY time, swarmId, outcome.callId, outcome.businessCode\nORDER BY time, series",
           "refId": "A"
         }
       ],
@@ -601,7 +667,7 @@
         {
           "id": "renameByRegex",
           "options": {
-            "regex": "^(?:value)\\s+([^|]+).*$",
+            "regex": "^value\\s+(.+)$",
             "renamePattern": "$1"
           }
         }
@@ -669,32 +735,7 @@
           },
           "unit": "percent"
         },
-        "overrides": [
-          {
-            "__systemRef": "hideSeriesFrom",
-            "matcher": {
-              "id": "byNames",
-              "options": {
-                "mode": "exclude",
-                "names": [
-                  "success_pct pcs | pcs-topup | n/a"
-                ],
-                "prefix": "All except:",
-                "readOnly": true
-              }
-            },
-            "properties": [
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": false,
-                  "tooltip": true,
-                  "viz": true
-                }
-              }
-            ]
-          }
-        ]
+        "overrides": []
       },
       "gridPos": {
         "h": 9,
@@ -706,10 +747,9 @@
       "options": {
         "legend": {
           "calcs": [],
-          "displayMode": "table",
-          "placement": "right",
-          "showLegend": true,
-          "width": 150
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
         },
         "timezone": [
           "utc"
@@ -728,7 +768,7 @@
           "meta": {},
           "pluginVersion": "4.14.0",
           "queryType": "logs",
-          "rawSql": "SELECT\n  toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n  concat(swarmId, ' | ', if(callIdKey = '', 'unknown', callIdKey), ' | ', if(businessCodeKey = '', 'n/a', businessCodeKey)) AS series,\n  avg(businessSuccess) * 100 AS success_pct\nFROM ph_tx_outcome_v2\nWHERE $__timeFilter(eventTime)\n  AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n  AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n  AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\nGROUP BY time, swarmId, callIdKey, businessCodeKey\nORDER BY time, series",
+          "rawSql": "SELECT\n  greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time,\n  concat(if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)), ' | ', if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode)), ' | ', toJSONString(swarmId)) AS series,\n  avg(businessSuccess) * 100 AS success_pct\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n \n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\nGROUP BY time, swarmId, outcome.callId, outcome.businessCode\nORDER BY time, series",
           "refId": "A"
         }
       ],
@@ -743,7 +783,7 @@
         {
           "id": "renameByRegex",
           "options": {
-            "regex": "^(?:success_pct)\\s+([^|]+).*$",
+            "regex": "^success_pct\\s+(.+)$",
             "renamePattern": "$1"
           }
         }
@@ -820,32 +860,7 @@
           },
           "unit": "percent"
         },
-        "overrides": [
-          {
-            "__systemRef": "hideSeriesFrom",
-            "matcher": {
-              "id": "byNames",
-              "options": {
-                "mode": "exclude",
-                "names": [
-                  "success_pct ch12h319 | chopin-acceptCardTransferQuote | n/a"
-                ],
-                "prefix": "All except:",
-                "readOnly": true
-              }
-            },
-            "properties": [
-              {
-                "id": "custom.hideFrom",
-                "value": {
-                  "legend": false,
-                  "tooltip": true,
-                  "viz": true
-                }
-              }
-            ]
-          }
-        ]
+        "overrides": []
       },
       "gridPos": {
         "h": 9,
@@ -857,10 +872,9 @@
       "options": {
         "legend": {
           "calcs": [],
-          "displayMode": "table",
-          "placement": "right",
-          "showLegend": true,
-          "width": 150
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
         },
         "tooltip": {
           "hideZeros": false,
@@ -876,7 +890,7 @@
           "meta": {},
           "pluginVersion": "4.14.0",
           "queryType": "logs",
-          "rawSql": "SELECT\n  toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n  concat(swarmId, ' | ', if(callIdKey = '', 'unknown', callIdKey), ' | ', if(businessCodeKey = '', 'n/a', businessCodeKey)) AS series,\n  avg(processorSuccess) * 100 AS success_pct\nFROM ph_tx_outcome_v2\nWHERE $__timeFilter(eventTime)\n  AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n  AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n  AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\nGROUP BY time, swarmId, callIdKey, businessCodeKey\nORDER BY time, series",
+          "rawSql": "SELECT\n  greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time,\n  concat(if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)), ' | ', if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode)), ' | ', toJSONString(swarmId)) AS series,\n  avg(processorSuccess) * 100 AS success_pct\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n \n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\nGROUP BY time, swarmId, outcome.callId, outcome.businessCode\nORDER BY time, series",
           "refId": "A"
         }
       ],
@@ -891,7 +905,7 @@
         {
           "id": "renameByRegex",
           "options": {
-            "regex": "^(?:success_pct)\\s+([^|]+).*$",
+            "regex": "^success_pct\\s+(.+)$",
             "renamePattern": "$1"
           }
         }
@@ -903,7 +917,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Shows the 8 group combinations with the highest peak processor latency in the selected range. The base series plot maximum latency per Grafana time bucket for each selected group, and the highlighted overlay marks only the points above 1000 ms.",
+      "description": "Shows the 8 group combinations with the highest peak processor latency in the selected range. The base series plot maximum latency per Grafana time bucket for each selected group, and the highlighted overlay marks only the points above 1000 ms. The legend identifies the operation, business code, and swarm.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -986,10 +1000,9 @@
       "options": {
         "legend": {
           "calcs": [],
-          "displayMode": "table",
-          "placement": "right",
-          "showLegend": true,
-          "width": 200
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
         },
         "timezone": [
           "utc"
@@ -1021,7 +1034,7 @@
           },
           "pluginVersion": "4.14.0",
           "queryType": "logs",
-          "rawSql": "SELECT\n  toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n  concat(\n    swarmId,\n    ' | ',\n    if(callIdKey = '', 'unknown', callIdKey),\n    ' | ',\n    if(businessCodeKey = '', 'n/a', businessCodeKey)\n  ) AS call,\n  max(processorDurationMs) AS latency_max_ms\nFROM ph_tx_outcome_v2\nWHERE $__timeFilter(eventTime)\n  AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n  AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n  AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\n  AND concat(\n    swarmId,\n    ' | ',\n    if(callIdKey = '', 'unknown', callIdKey),\n    ' | ',\n    if(businessCodeKey = '', 'n/a', businessCodeKey)\n  ) IN (\n    SELECT call\n    FROM (\n      SELECT\n        concat(\n          swarmId,\n          ' | ',\n          if(callIdKey = '', 'unknown', callIdKey),\n          ' | ',\n          if(businessCodeKey = '', 'n/a', businessCodeKey)\n        ) AS call,\n        max(processorDurationMs) AS peak_latency_ms\n      FROM ph_tx_outcome_v2\n      WHERE $__timeFilter(eventTime)\n        AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n        AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n        AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\n      GROUP BY swarmId, callIdKey, businessCodeKey\n      ORDER BY peak_latency_ms DESC\n      LIMIT 8\n    )\n  )\nGROUP BY time, swarmId, callIdKey, businessCodeKey\nORDER BY time, call",
+          "rawSql": "SELECT\n  greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time,\n  concat(\n    if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)),\n    ' | ',\n    if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode)),\n    ' | ',\n    toJSONString(swarmId)\n  ) AS call,\n  max(processorDurationMs) AS latency_max_ms\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n \n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n  AND (swarmId, outcome.callId, outcome.businessCode) IN (\n    SELECT swarmId, outcome.callId, outcome.businessCode\n    FROM ph_tx_outcome_v2 AS outcome\n    WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n      AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n      AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n      AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n    GROUP BY swarmId, outcome.callId, outcome.businessCode\n    ORDER BY max(processorDurationMs) DESC, swarmId, outcome.callId, outcome.businessCode\n    LIMIT 8\n  )\nGROUP BY time, swarmId, outcome.callId, outcome.businessCode\nORDER BY time, call",
           "refId": "A"
         },
         {
@@ -1032,7 +1045,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT\n  toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND) AS time,\n  concat(\n    swarmId,\n    ' | ',\n    if(callIdKey = '', 'unknown', callIdKey),\n    ' | ',\n    if(businessCodeKey = '', 'n/a', businessCodeKey)\n  ) AS call,\n  max(processorDurationMs) AS latency_max_ms\nFROM ph_tx_outcome_v2\nWHERE $__timeFilter(eventTime)\n  AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n  AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n  AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\n  AND concat(\n    swarmId,\n    ' | ',\n    if(callIdKey = '', 'unknown', callIdKey),\n    ' | ',\n    if(businessCodeKey = '', 'n/a', businessCodeKey)\n  ) IN (\n    SELECT call\n    FROM (\n      SELECT\n        concat(\n          swarmId,\n          ' | ',\n          if(callIdKey = '', 'unknown', callIdKey),\n          ' | ',\n          if(businessCodeKey = '', 'n/a', businessCodeKey)\n        ) AS call,\n        max(processorDurationMs) AS peak_latency_ms\n      FROM ph_tx_outcome_v2\n      WHERE $__timeFilter(eventTime)\n        AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n        AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n        AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\n      GROUP BY swarmId, callIdKey, businessCodeKey\n      ORDER BY peak_latency_ms DESC\n      LIMIT 8\n    )\n  )\nGROUP BY time, swarmId, callIdKey, businessCodeKey\nHAVING latency_max_ms > 1000\nORDER BY time, call",
+          "rawSql": "SELECT\n  greatest(toDateTime64(toStartOfInterval(eventTime, INTERVAL $__interval_s SECOND), 3, 'UTC'), $__fromTime_ms) AS time,\n  concat(\n    if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)),\n    ' | ',\n    if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode)),\n    ' | ',\n    toJSONString(swarmId),\n    ' | >1,000 ms'\n  ) AS call,\n  max(processorDurationMs) AS latency_max_ms\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n \n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n  AND (swarmId, outcome.callId, outcome.businessCode) IN (\n    SELECT swarmId, outcome.callId, outcome.businessCode\n    FROM ph_tx_outcome_v2 AS outcome\n    WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n      AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n      AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n      AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n    GROUP BY swarmId, outcome.callId, outcome.businessCode\n    ORDER BY max(processorDurationMs) DESC, swarmId, outcome.callId, outcome.businessCode\n    LIMIT 8\n  )\nGROUP BY time, swarmId, outcome.callId, outcome.businessCode\nHAVING latency_max_ms > 1000\nORDER BY time, call",
           "refId": "B"
         }
       ],
@@ -1047,7 +1060,7 @@
         {
           "id": "renameByRegex",
           "options": {
-            "regex": "^(?:latency_max_ms)\\s+([^|]+).*$",
+            "regex": "^latency_max_ms\\s+(.+)$",
             "renamePattern": "$1"
           }
         }
@@ -1134,7 +1147,7 @@
           "meta": {},
           "pluginVersion": "4.14.0",
           "queryType": "table",
-          "rawSql": "SELECT\n  swarmId,\n  callIdLabel AS callId,\n  businessCodeLabel AS businessCode,\n  txns,\n  avg_duration_ms,\n  p50_duration_ms,\n  p95_duration_ms,\n  p99_duration_ms,\n  max_duration_ms\nFROM (\n  SELECT\n    swarmId,\n    if(callIdKey = '', 'unknown', callIdKey) AS callIdLabel,\n    if(businessCodeKey = '', 'n/a', businessCodeKey) AS businessCodeLabel,\n    count() AS txns,\n    round(avg(processorDurationMs), 1) AS avg_duration_ms,\n    round(quantileTDigest(0.50)(processorDurationMs), 1) AS p50_duration_ms,\n    round(quantileTDigest(0.95)(processorDurationMs), 1) AS p95_duration_ms,\n    round(quantileTDigest(0.99)(processorDurationMs), 1) AS p99_duration_ms,\n    round(max(processorDurationMs), 1) AS max_duration_ms\n  FROM ph_tx_outcome_v2\n  WHERE $__timeFilter(eventTime)\n    AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n    AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n    AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\n  GROUP BY swarmId, callIdLabel, businessCodeLabel\n)\nORDER BY p99_duration_ms DESC, max_duration_ms DESC\nLIMIT 50",
+          "rawSql": "SELECT\n  swarmId,\n  callIdLabel AS callId,\n  businessCodeLabel AS businessCode,\n  txns,\n  avg_duration_ms,\n  p50_duration_ms,\n  p95_duration_ms,\n  p99_duration_ms,\n  max_duration_ms\nFROM (\n  SELECT\n    swarmId,\n    if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)) AS callIdLabel,\n    if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode)) AS businessCodeLabel,\n    count() AS txns,\n    round(avg(processorDurationMs), 1) AS avg_duration_ms,\n    round(quantileTDigest(0.50)(processorDurationMs), 1) AS p50_duration_ms,\n    round(quantileTDigest(0.95)(processorDurationMs), 1) AS p95_duration_ms,\n    round(quantileTDigest(0.99)(processorDurationMs), 1) AS p99_duration_ms,\n    round(max(processorDurationMs), 1) AS max_duration_ms\n  FROM ph_tx_outcome_v2 AS outcome\n  WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n    AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n    AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n   \n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n  GROUP BY swarmId, callIdLabel, businessCodeLabel\n)\nORDER BY p99_duration_ms DESC, max_duration_ms DESC\nLIMIT 50",
           "refId": "A"
         }
       ],
@@ -1212,7 +1225,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT\n  swarmId,\n  callIdLabel AS callId,\n  businessCodeLabel AS businessCode,\n  processorStatuses,\n  txns,\n  avg_duration_ms,\n  p50_duration_ms,\n  p95_duration_ms,\n  p99_duration_ms,\n  processor_success_pct,\n  business_success_pct\nFROM (\n  SELECT\n    swarmId,\n    if(callIdKey = '', 'unknown', callIdKey) AS callIdLabel,\n    if(businessCodeKey = '', 'n/a', businessCodeKey) AS businessCodeLabel,\n    arrayStringConcat(arraySort(groupUniqArray(toString(processorStatus))), ', ') AS processorStatuses,\n    count() AS txns,\n    round(avg(processorDurationMs), 1) AS avg_duration_ms,\n    round(quantileTDigest(0.50)(processorDurationMs), 1) AS p50_duration_ms,\n    round(quantileTDigest(0.95)(processorDurationMs), 1) AS p95_duration_ms,\n    round(quantileTDigest(0.99)(processorDurationMs), 1) AS p99_duration_ms,\n    round(avg(processorSuccess) * 100, 2) AS processor_success_pct,\n    round(avg(businessSuccess) * 100, 2) AS business_success_pct\n  FROM ph_tx_outcome_v2\n  WHERE $__timeFilter(eventTime)\n    AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId))\n    AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey))\n    AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey)))\n  GROUP BY swarmId, callIdLabel, businessCodeLabel\n)\nORDER BY txns DESC\nLIMIT 50",
+          "rawSql": "SELECT\n  swarmId,\n  callIdLabel AS callId,\n  businessCodeLabel AS businessCode,\n  processorStatuses,\n  txns,\n  avg_duration_ms,\n  p50_duration_ms,\n  p95_duration_ms,\n  p99_duration_ms,\n  processor_success_pct,\n  business_success_pct\nFROM (\n  SELECT\n    swarmId,\n    if(empty(outcome.callId), '(missing)', toJSONString(outcome.callId)) AS callIdLabel,\n    if(empty(outcome.businessCode), '(missing)', toJSONString(outcome.businessCode)) AS businessCodeLabel,\n    arrayStringConcat(arraySort(groupUniqArray(toString(processorStatus))), ', ') AS processorStatuses,\n    count() AS txns,\n    round(avg(processorDurationMs), 1) AS avg_duration_ms,\n    round(quantileTDigest(0.50)(processorDurationMs), 1) AS p50_duration_ms,\n    round(quantileTDigest(0.95)(processorDurationMs), 1) AS p95_duration_ms,\n    round(quantileTDigest(0.99)(processorDurationMs), 1) AS p99_duration_ms,\n    round(avg(processorSuccess) * 100, 2) AS processor_success_pct,\n    round(avg(businessSuccess) * 100, 2) AS business_success_pct\n  FROM ph_tx_outcome_v2 AS outcome\n  WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n    AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n    AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n   \n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode)\n  GROUP BY swarmId, callIdLabel, businessCodeLabel\n)\nORDER BY txns DESC\nLIMIT 50",
           "refId": "A"
         }
       ],
@@ -1224,7 +1237,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Shows total transaction count per hour for the selected range. Each bar is the exact count of filtered transactions whose eventTime falls into that hour.",
+      "description": "Recorded transactions in fixed UTC calendar-hour buckets. A partial first hour is plotted at the selected start.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1274,7 +1287,7 @@
               }
             ]
           },
-          "unit": "short"
+          "unit": "suffix: txns"
         },
         "overrides": []
       },
@@ -1307,7 +1320,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "sql",
-          "rawSql": "SELECT toStartOfHour(eventTime) AS time, count() AS total_transactions FROM ph_tx_outcome_v2 WHERE $__timeFilter(eventTime) AND ('${swarm:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${swarm:csv}'), swarmId)) AND ('${callId:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${callId:csv}'), callIdKey)) AND ('${businessCode:csv}' IN ('$__all', '.*') OR has(splitByChar(',', '${businessCode:csv}'), if(businessCodeKey = '', 'n/a', businessCodeKey))) GROUP BY time ORDER BY time",
+          "rawSql": "SELECT greatest(toDateTime64(toStartOfHour(eventTime, 'UTC'), 3, 'UTC'), $__fromTime_ms) AS time, count() AS total_transactions FROM ph_tx_outcome_v2 AS outcome WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\n  AND $__conditionalAll(hex(concat(':', outcome.businessCode)) IN (${businessCode:sqlstring}), $businessCode) GROUP BY time ORDER BY time",
           "refId": "A"
         }
       ],
@@ -1329,7 +1342,6 @@
   "templating": {
     "list": [
       {
-        "allValue": ".*",
         "current": {
           "text": "All",
           "value": "$__all"
@@ -1338,21 +1350,20 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "definition": "SELECT swarmId FROM ph_tx_outcome_v2 GROUP BY swarmId ORDER BY swarmId LIMIT 200",
+        "definition": "SELECT swarmId FROM (\n  SELECT swarmId FROM ph_metrics_samples WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  GROUP BY swarmId\n  UNION ALL\n  SELECT swarmId FROM ph_tx_outcome_v2 WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  GROUP BY swarmId\n)\nWHERE swarmId != ''\nGROUP BY swarmId\nORDER BY swarmId",
         "includeAll": true,
         "label": "Swarm",
         "multi": true,
         "name": "swarm",
         "options": [],
-        "query": "SELECT swarmId FROM ph_tx_outcome_v2 GROUP BY swarmId ORDER BY swarmId LIMIT 200",
-        "refresh": 1,
+        "query": "SELECT swarmId FROM (\n  SELECT swarmId FROM ph_metrics_samples WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  GROUP BY swarmId\n  UNION ALL\n  SELECT swarmId FROM ph_tx_outcome_v2 WHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  GROUP BY swarmId\n)\nWHERE swarmId != ''\nGROUP BY swarmId\nORDER BY swarmId",
+        "refresh": 2,
         "regex": "",
         "regexApplyTo": "value",
         "sort": 1,
         "type": "query"
       },
       {
-        "allValue": ".*",
         "current": {
           "text": "All",
           "value": "$__all"
@@ -1361,21 +1372,21 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "definition": "SELECT callIdKey FROM ph_tx_outcome_v2 WHERE callIdKey != '' GROUP BY callIdKey ORDER BY callIdKey LIMIT 200",
+        "definition": "SELECT DISTINCT\n  hex(concat(':', outcome.callId)) AS __value,\n  multiIf(empty(outcome.callId), '(missing)', outcome.callId = '(missing)' OR startsWith(outcome.callId, '\"'), toJSONString(outcome.callId), outcome.callId) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\nORDER BY __text, __value",
         "includeAll": true,
         "label": "Call ID",
         "multi": true,
         "name": "callId",
         "options": [],
-        "query": "SELECT callIdKey FROM ph_tx_outcome_v2 WHERE callIdKey != '' GROUP BY callIdKey ORDER BY callIdKey LIMIT 200",
-        "refresh": 1,
+        "query": "SELECT DISTINCT\n  hex(concat(':', outcome.callId)) AS __value,\n  multiIf(empty(outcome.callId), '(missing)', outcome.callId = '(missing)' OR startsWith(outcome.callId, '\"'), toJSONString(outcome.callId), outcome.callId) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\nORDER BY __text, __value",
+        "refresh": 2,
         "regex": "",
         "regexApplyTo": "value",
         "sort": 1,
-        "type": "query"
+        "type": "query",
+        "allowCustomValue": false
       },
       {
-        "allValue": ".*",
         "current": {
           "text": "All",
           "value": "$__all"
@@ -1384,18 +1395,19 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "definition": "SELECT if(businessCodeKey = '', 'n/a', businessCodeKey) AS businessCodeLabel FROM ph_tx_outcome_v2 GROUP BY businessCodeLabel ORDER BY businessCodeLabel LIMIT 200",
+        "definition": "SELECT DISTINCT\n  hex(concat(':', outcome.businessCode)) AS __value,\n  multiIf(empty(outcome.businessCode), '(missing)', outcome.businessCode = '(missing)' OR startsWith(outcome.businessCode, '\"'), toJSONString(outcome.businessCode), outcome.businessCode) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\nORDER BY __text, __value",
         "includeAll": true,
         "label": "Business Code",
         "multi": true,
         "name": "businessCode",
         "options": [],
-        "query": "SELECT if(businessCodeKey = '', 'n/a', businessCodeKey) AS businessCodeLabel FROM ph_tx_outcome_v2 GROUP BY businessCodeLabel ORDER BY businessCodeLabel LIMIT 200",
-        "refresh": 1,
+        "query": "SELECT DISTINCT\n  hex(concat(':', outcome.businessCode)) AS __value,\n  multiIf(empty(outcome.businessCode), '(missing)', outcome.businessCode = '(missing)' OR startsWith(outcome.businessCode, '\"'), toJSONString(outcome.businessCode), outcome.businessCode) AS __text\nFROM ph_tx_outcome_v2 AS outcome\nWHERE eventTime >= $__fromTime_ms AND eventTime < $__toTime_ms\n  AND $__conditionalAll(swarmId IN (${swarm:sqlstring}), $swarm)\n  AND $__conditionalAll(hex(concat(':', outcome.callId)) IN (${callId:sqlstring}), $callId)\nORDER BY __text, __value",
+        "refresh": 2,
         "regex": "",
         "regexApplyTo": "value",
         "sort": 1,
-        "type": "query"
+        "type": "query",
+        "allowCustomValue": false
       },
       {
         "current": {
@@ -1419,6 +1431,6 @@
   "timezone": "browser",
   "title": "Tx Outcomes Overview (ClickHouse v2)",
   "uid": "ph-tx-outcomes-ch-v2",
-  "version": 2,
+  "version": 5,
   "weekStart": ""
 }

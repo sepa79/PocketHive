@@ -18,6 +18,6 @@ public final class SwarmQueueStatsPortAdapter implements QueueStatsPort {
     @Override public QueueStats getQueueStats(String queueName) {
         return resources.observeInput(queueName)
             .map(queue -> new QueueStats(queue.messages(), queue.consumers(), queue.oldestAgeSeconds()))
-            .orElseGet(QueueStats::empty);
+            .orElseGet(QueueStats::missing);
     }
 }

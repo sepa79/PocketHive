@@ -3,7 +3,6 @@ package io.pockethive.swarmcontroller.runtime;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.pockethive.manager.runtime.ConfigFanout;
-import io.pockethive.manager.runtime.QueueStats;
 import io.pockethive.manager.runtime.WorkerSpec;
 import io.pockethive.manager.scenario.ScenarioLifecyclePort;
 import io.pockethive.swarm.model.Bee;
@@ -45,6 +44,7 @@ public final class SwarmRuntimeCore implements SwarmLifecycleCore {
   private final ConfigFanout configFanout;
   private final SwarmRuntimeInfrastructure infrastructure;
   private final SwarmQueueStatsCollector queueStatsCollector;
+  private final Object queueObservationLock = new Object();
   private final SwarmRuntimeJournal runtimeJournal;
   private final SwarmReadinessTracker readinessTracker;
   private final String instanceId;
@@ -149,9 +149,12 @@ public final class SwarmRuntimeCore implements SwarmLifecycleCore {
       for (Bee bee : plan.bees()) {
         readinessTracker.registerExpected(bee.role());
       }
-      infrastructure.declareWorkTopology(plannedTopology);
-      workTopology = plannedTopology;
-      runtimeContext = analyzedContext;
+      synchronized (queueObservationLock) {
+        queueStatsCollector.invalidate();
+        infrastructure.declareWorkTopology(plannedTopology);
+        workTopology = plannedTopology;
+        runtimeContext = analyzedContext;
+      }
       runtimeState = plannedState;
 
       for (PlannedSwarmWorker plannedWorker : plannedWorkers) {
@@ -219,9 +222,12 @@ public final class SwarmRuntimeCore implements SwarmLifecycleCore {
       removed.addAll(infrastructure.removeWorkers(state.instancesByRole()));
     }
 
-    removed.addAll(infrastructure.removeWorkTopology(workTopology()));
-    workTopology = workTopology.retainChannels(Set.of());
-    runtimeContext = null;
+    synchronized (queueObservationLock) {
+      queueStatsCollector.invalidate();
+      removed.addAll(infrastructure.removeWorkTopology(workTopology()));
+      workTopology = workTopology.retainChannels(Set.of());
+      runtimeContext = null;
+    }
     runtimeState = null;
 
     workloadState = WorkloadState.UNAVAILABLE;
@@ -312,8 +318,10 @@ public final class SwarmRuntimeCore implements SwarmLifecycleCore {
   }
 
   @Override
-  public Map<String, QueueStats> snapshotQueueStats() {
-    return queueStatsCollector.snapshot(workTopology());
+  public SwarmQueueSnapshot snapshotQueueStats() {
+    synchronized (queueObservationLock) {
+      return queueStatsCollector.snapshot(workTopology());
+    }
   }
 
   @Override
